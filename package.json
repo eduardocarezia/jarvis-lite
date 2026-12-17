@@ -1,0 +1,35 @@
+{
+  "name": "jarvis-lite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jarvis Lite — Integração local simplíssima de Chrome + WhatsApp via MCP universal para qualquer IA (MIT)",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=20.19.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build:ts": "pnpm -r --if-present build",
+    "build:whatsapp": "node scripts/build-whatsapp.mjs",
+    "build:whatsapp:all": "node scripts/build-whatsapp.mjs --target=all",
+    "build:bundle": "node scripts/build-bundle.mjs",
+    "build": "pnpm run build:ts && pnpm run build:whatsapp && pnpm run build:bundle",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test:ts": "pnpm -r --if-present test",
+    "test:go": "cd services/whatsapp-service && go test ./...",
+    "test": "pnpm run test:ts && pnpm run test:go",
+    "start": "node packages/server/dist/index.js",
+    "mcp-stdio": "node packages/server/dist/mcp-stdio.js",
+    "package:kit": "node scripts/package-kit-zip.mjs",
+    "package:dmg": "bash scripts/package-macos-dmg.sh",
+    "package:win": "pwsh -File scripts/package-windows.ps1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

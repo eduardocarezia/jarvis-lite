@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jarvis Lite</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-icon" src="../icons/icon-48.png" alt="Jarvis Lite" />
+          <div>
+            <div class="brand-row">
+              <h1>Jarvis Lite</h1>
+              <span class="badge">MCP</span>
+            </div>
+            <div class="status-row">
+              <span id="status-dot" class="dot offline"></span>
+              <span id="status-text" class="status-text">Conectando...</span>
+            </div>
+          </div>
+        </div>
+        <button id="btn-pause" class="btn-ghost" title="Pausar/Retomar ações da IA">
+          <span id="pause-label">Pausar</span>
+        </button>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="activity" role="tab">
+          Atividade <span id="activity-count" class="count">0</span>
+        </button>
+        <button class="tab" data-tab="permissions" role="tab">Permissões</button>
+      </nav>
+
+      <div id="offline-banner" class="banner hidden">
+        <strong>Jarvis Lite offline.</strong>
+        <span>Abra o app <strong>Jarvis Lite</strong> no seu computador para ativar o MCP local.</span>
+      </div>
+
+      <div id="agent-bar" class="agent-bar hidden">
+        <div>
+          <div id="agent-title" class="agent-title">IA atuando nesta aba</div>
+          <div id="agent-action" class="agent-sub">Executando ação...</div>
+        </div>
+        <button id="btn-jump-tab" class="btn-ghost">Ver aba</button>
+      </div>
+
+      <section id="view-activity" class="view active">
+        <div class="section">
+          <div class="section-head">
+            <h2>Abas conectadas (<span id="tabs-count">0</span>)</h2>
+            <button id="btn-open-panel" class="btn-primary-sm">Abrir Painel</button>
+          </div>
+          <div id="tabs-list" class="list"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <h2>Ações recentes da IA</h2>
+          </div>
+          <div id="actions-list" class="list">
+            <div class="empty">Nenhuma ação executada ainda.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-permissions" class="view">
+        <div class="section">
+          <h2>Endpoint MCP Local</h2>
+          <label class="label" for="input-bridge-url">Servidor Jarvis Lite</label>
+          <div class="row">
+            <input id="input-bridge-url" class="input mono" type="text" value="http://127.0.0.1:47830" />
+            <button id="btn-save-bridge" class="btn-ghost">Reconectar</button>
+          </div>
+          <label class="label" for="input-mcp-url">URL MCP (HTTP)</label>
+          <div class="row">
+            <input id="input-mcp-url" class="input mono" type="text" readonly value="http://127.0.0.1:47830/mcp" />
+            <button id="btn-copy-mcp" class="btn-ghost">Copiar</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2>Segurança de Domínios</h2>
+          <label class="label" for="select-mode">Política</label>
+          <select id="select-mode" class="input">
+            <option value="allow_all">Permitir todos os sites (exceto bloqueados)</option>
+            <option value="allowlist_only">Somente domínios da Allowlist</option>
+          </select>
+
+          <label class="check">
+            <input id="check-js" type="checkbox" checked />
+            <span>Permitir JavaScript (<code>chrome_evaluate_js</code>)</span>
+          </label>
+
+          <label class="label" for="ta-allow">Allowlist (1 domínio por linha)</label>
+          <textarea id="ta-allow" class="textarea mono" rows="3" placeholder="localhost"></textarea>
+
+          <label class="label" for="ta-deny">Bloqueados / Denylist (1 domínio por linha)</label>
+          <textarea id="ta-deny" class="textarea mono" rows="3" placeholder="banco.com.br"></textarea>
+
+          <div class="footer-row">
+            <span id="saved-msg" class="saved"></span>
+            <button id="btn-save-perms" class="btn-primary-sm">Salvar</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

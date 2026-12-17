@@ -1,0 +1,60 @@
+name: Build & Release Jarvis Lite (macOS + Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+          cache: "pnpm"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm test
+      - run: pnpm run build:whatsapp -- --target=all
+      - run: pnpm run build:ts && pnpm run build:bundle
+      - run: pnpm run package:kit -- --target=macos
+      - run: bash scripts/package-macos-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-lite-macos
+          path: dist-release/*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+          cache: "pnpm"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install tauri-cli --version "^2" --locked
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm test
+      - shell: pwsh
+        run: .\scripts\package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-lite-windows
+          path: dist-release/*
