@@ -23,6 +23,7 @@ Write-Host "[package-windows] [1/4] Running pnpm build..."
 Push-Location $RepoRoot
 try {
   pnpm build
+  if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
 } finally {
   Pop-Location
 }
@@ -47,18 +48,32 @@ Copy-Item $NodeExe (Join-Path $RuntimeStage "jarvis-lite-node.exe")
 
 # Smoke-test bundled runtime version cleanly
 $BundledVer = & (Join-Path $RuntimeStage "jarvis-lite-node.exe") (Join-Path $RuntimeStage "server.mjs") --version
+if ($LASTEXITCODE -ne 0) { throw "Bundled runtime verification failed" }
 Write-Host "[package-windows]   Verified bundled runtime: $BundledVer"
 
 # 3. Build Tauri v2 NSIS Windows installer with embedded runtime resources
 Write-Host "[package-windows] [3/4] Building Tauri v2 NSIS installer..."
 Push-Location $DesktopDir
 try {
-  cargo tauri build --config src-tauri/tauri.windows.conf.json --bundles nsis
+  $hasCargoTauri = $false
+  try {
+    & cargo tauri --version *> $null
+    if ($LASTEXITCODE -eq 0) { $hasCargoTauri = $true }
+  } catch {
+    $hasCargoTauri = $false
+  }
+
+  if ($hasCargoTauri) {
+    cargo tauri build --config src-tauri/tauri.windows.conf.json --bundles nsis
+  } else {
+    pnpm dlx @tauri-apps/cli@2 build --config src-tauri/tauri.windows.conf.json --bundles nsis
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Tauri Windows NSIS build failed with exit code $LASTEXITCODE" }
 } finally {
   Pop-Location
 }
 
-# 4. Collect NSIS installer + build portable Windows .zip + SHA256SUMS
+# 4. Collect NSIS installer + build portable Windows .zip + Windows zero-terminal kit
 Write-Host "[package-windows] [4/4] Collecting release artifacts in $OutDir..."
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
@@ -70,7 +85,7 @@ if (-not $SetupExe) {
 $FinalSetup = Join-Path $OutDir "Jarvis-Lite-$Version-x64-setup.exe"
 Copy-Item $SetupExe.FullName $FinalSetup -Force
 
-# Also build portable Windows folder .zip (double-click jarvis-lite.exe, zero install)
+# Also build portable Windows folder .zip (double-click Jarvis Lite.exe, zero install)
 $PortableStage = Join-Path $env:TEMP "jarvis-lite-portable-$Version"
 if (Test-Path $PortableStage) { Remove-Item $PortableStage -Recurse -Force }
 New-Item -ItemType Directory -Path $PortableStage -Force | Out-Null
@@ -86,8 +101,10 @@ Remove-Item $PortableStage -Recurse -Force
 Push-Location $RepoRoot
 try {
   node scripts/package-kit-zip.mjs --target=windows
+  if ($LASTEXITCODE -ne 0) { throw "package-kit-zip failed with exit code $LASTEXITCODE" }
 } finally {
   Pop-Location
 }
 
+Get-ChildItem $OutDir | Format-Table Name, Length
 Write-Host "[package-windows] PASS: $FinalSetup & $PortableZip prontos!"

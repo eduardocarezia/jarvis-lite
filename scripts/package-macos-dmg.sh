@@ -41,7 +41,11 @@ echo "[package-macos-dmg] [1/5] Building workspace + WhatsApp binary + standalon
 
 # 2. Build lightweight Tauri v2 Jarvis Lite.app
 echo "[package-macos-dmg] [2/5] Building Tauri v2 Jarvis Lite.app..."
-(cd "${DESKTOP_DIR}" && cargo tauri build --bundles app)
+if command -v cargo-tauri >/dev/null 2>&1 || cargo tauri --version >/dev/null 2>&1; then
+  (cd "${DESKTOP_DIR}" && cargo tauri build --bundles app)
+else
+  (cd "${DESKTOP_DIR}" && pnpm dlx @tauri-apps/cli@2 build --bundles app)
+fi
 
 APP_PATH="${TAURI_DIR}/target/release/bundle/macos/Jarvis Lite.app"
 APP_MACOS="${APP_PATH}/Contents/MacOS"

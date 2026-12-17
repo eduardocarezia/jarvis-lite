@@ -6,55 +6,106 @@ on:
       - "v*"
   workflow_dispatch:
 
-jobs:
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20.19.0"
-          cache: "pnpm"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install tauri-cli --version "^2" --locked
-      - run: pnpm install --frozen-lockfile || pnpm install
-      - run: pnpm test
-      - run: pnpm run build:whatsapp -- --target=all
-      - run: pnpm run build:ts && pnpm run build:bundle
-      - run: pnpm run package:kit -- --target=macos
-      - run: bash scripts/package-macos-dmg.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: jarvis-lite-macos
-          path: dist-release/*
+permissions:
+  contents: write
 
+jobs:
   build-windows:
+    name: Build Windows x64 (.exe + portable + kit)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 10.20.0
       - uses: actions/setup-node@v4
         with:
           node-version: "20.19.0"
           cache: "pnpm"
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: services/whatsapp-service/go.mod
+          check-latest: true
+          cache: false
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install tauri-cli --version "^2" --locked
-      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
       - run: pnpm test
       - shell: pwsh
         run: .\scripts\package-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-lite-windows
-          path: dist-release/*
+          path: |
+            dist-release/Jarvis-Lite-*.exe
+            dist-release/Jarvis-Lite-*-win64-portable.zip
+            dist-release/jarvis-lite-kit-*-win32-x64.zip
+
+  build-macos:
+    name: Build macOS arm64 (.dmg + kit)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+          cache: "pnpm"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/whatsapp-service/go.mod
+          check-latest: true
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: node scripts/package-kit-zip.mjs --target=macos
+      - run: bash scripts/package-macos-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-lite-macos
+          path: |
+            dist-release/Jarvis-Lite-*-arm64.dmg
+            dist-release/jarvis-lite-kit-*-darwin-arm64.zip
+
+  publish-release:
+    name: Publish GitHub Release (macOS + Windows)
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jarvis-lite-windows
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: jarvis-lite-macos
+          path: release
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Jarvis Lite ${{ github.ref_name }} (macOS + Windows)"
+          body: |
+            ## Jarvis Lite ${{ github.ref_name }}
+
+            Versão gratuita e open-source (MIT) do Jarvis para conectar **Google Chrome real + WhatsApp local** via **MCP universal (30 ferramentas)** em qualquer IA.
+
+            ### Downloads prontos (zero Node.js / zero Go)
+            - **Windows (Instalador):** `Jarvis-Lite-1.0.0-x64-setup.exe`
+            - **Windows (Portátil):** `Jarvis-Lite-1.0.0-win64-portable.zip`
+            - **macOS (Apple Silicon):** `Jarvis-Lite-1.0.0-arm64.dmg`
+            - **Kits `.zip` Zero-Terminal (Mac & Windows):** `jarvis-lite-kit-*.zip`
+          files: |
+            release/*

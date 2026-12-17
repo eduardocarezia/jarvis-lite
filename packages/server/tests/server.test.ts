@@ -33,7 +33,8 @@ test("Jarvis Lite unified MCP exposes all 30 tools (24 Chrome + 6 WhatsApp) and 
 
   const permissions = new PermissionService(path.join(tmpHome, "permissions.json"));
   const hub = new ChromeHubService(permissions, mcpUrl);
-  const waBin = path.resolve(process.cwd(), "../../services/whatsapp-service/bin/jarvis-lite-whatsapp");
+  const waExt = process.platform === "win32" ? ".exe" : "";
+  const waBin = path.resolve(process.cwd(), `../../services/whatsapp-service/bin/jarvis-lite-whatsapp${waExt}`);
   const whatsapp = new WhatsAppSupervisorService({
     homeDir: tmpHome,
     port: waPort,
