@@ -5,13 +5,24 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      attach_run_id:
+        description: "Optional CI run ID to attach artifacts from into an existing release"
+        required: false
+        default: ""
+      release_tag:
+        description: "Target release tag (e.g. v1.1.0) when attach_run_id is set"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-windows:
     name: Build Windows x64 (.exe + portable + kit)
+    if: github.event_name != 'workflow_dispatch' || inputs.attach_run_id == ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +55,8 @@ jobs:
 
   build-macos:
     name: Build macOS arm64 (.dmg + kit)
-    runs-on: macos-latest
+    if: github.event_name != 'workflow_dispatch' || inputs.attach_run_id == ''
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -109,3 +121,30 @@ jobs:
             - **Kits `.zip` Zero-Terminal (Mac & Windows):** `jarvis-lite-kit-*.zip`
           files: |
             release/*
+
+  attach-artifacts:
+    name: Attach CI Artifacts & Checksums to Release
+    if: github.event_name == 'workflow_dispatch' && inputs.attach_run_id != '' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts from CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-windows
+          run-id: ${{ inputs.attach_run_id }}
+          github-token: ${{ github.token }}
+          path: release-win
+      - name: Upload Windows artifacts and rebuild unified SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p all-assets
+          cp release-win/* all-assets/
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir all-assets --clobber || true
+          rm -f all-assets/SHA256SUMS.txt
+          (cd all-assets && sha256sum * | sort -k2 > SHA256SUMS.txt)
+          cat all-assets/SHA256SUMS.txt
+          gh release upload "$TAG" --repo "${{ github.repository }}" --clobber release-win/* all-assets/SHA256SUMS.txt
+          ls -lh all-assets
