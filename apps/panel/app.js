@@ -150,8 +150,10 @@ function renderTopStatus() {
 
   const panicBtn = document.getElementById("btn-panic-top");
   if (panicBtn) {
-    panicBtn.classList.toggle("active-run", running);
-    panicBtn.textContent = running ? "Parar agora" : "Parar";
+    panicBtn.classList.toggle("active-run", !paused && running);
+    panicBtn.classList.toggle("is-paused", paused);
+    panicBtn.textContent = paused ? "Iniciar" : running ? "Parar agora" : "Parar";
+    panicBtn.title = paused ? "Retomar todas as automações do Jarvis" : "Parar todas as automações agora";
   }
 
   const recCount = snapshot.recordings?.sessions?.length || 0;
@@ -710,6 +712,10 @@ function connectWs() {
         renderChromeSection();
       } else if (msg.type === "permissions_updated") {
         snapshot.chrome.permissions = msg.config;
+        if (typeof msg.config?.paused === "boolean") {
+          snapshot.chrome.paused = msg.config.paused;
+        }
+        renderTopStatus();
         renderPcSection();
         renderChromeSection();
       } else if (msg.type === "desktop_updated") {
@@ -771,7 +777,8 @@ document.getElementById("btn-open-pip-top").addEventListener("click", () => invo
 document.getElementById("btn-move-apps").addEventListener("click", () => invokeTauri("move_to_applications"));
 
 document.getElementById("btn-panic-top").addEventListener("click", async () => {
-  await api("/api/panic", { method: "POST", body: "{}" }).catch(() => {});
+  const paused = Boolean(snapshot?.chrome?.paused);
+  await api(paused ? "/api/resume" : "/api/panic", { method: "POST", body: "{}" }).catch(() => {});
   await loadSnapshot();
 });
 

@@ -72,6 +72,11 @@
       background: var(--emerald);
       box-shadow: 0 0 10px var(--emerald);
     }
+    .dot.paused {
+      background: var(--amber);
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.72);
+    }
+    .hidden { display: none !important; }
     .title {
       font-size: 12px;
       font-weight: 600;
@@ -135,11 +140,28 @@
       display: flex;
       align-items: flex-start;
       filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.85));
-      z-index: 5;
+      z-index: 7;
     }
     .j-cursor.visible { opacity: 1; }
     .j-cursor.clicking svg { transform: scale(0.76); }
-    .j-cursor svg { width: 22px; height: 22px; transition: transform 0.11s ease; }
+    .j-cursor svg { width: 22px; height: 22px; transition: transform 0.11s ease; flex-shrink: 0; }
+    .j-cursor.flip-left .j-tag {
+      position: absolute;
+      right: 24px;
+      margin-left: 0;
+    }
+    .j-cursor.flip-up .j-tag {
+      position: absolute;
+      bottom: 24px;
+      left: 16px;
+      margin-top: 0;
+      margin-left: 0;
+    }
+    .j-cursor.flip-left.flip-up .j-tag {
+      left: auto;
+      right: 24px;
+      bottom: 24px;
+    }
     .j-tag {
       margin-left: 3px;
       margin-top: 12px;
@@ -166,7 +188,7 @@
       transform: translate(-50%, -50%) scale(0.2);
       animation: pipRipple 0.52s ease-out forwards;
       pointer-events: none;
-      z-index: 4;
+      z-index: 6;
     }
     @keyframes pipRipple {
       0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0.95; }
@@ -188,7 +210,8 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      z-index: 6;
+      pointer-events: none;
+      z-index: 4;
     }
 
     /* Layer 4 1-Click Approval Banner (Item 2) */
@@ -253,6 +276,18 @@
       cursor: pointer;
     }
     .btn-panic:hover { background: var(--danger); color: #070B0E; }
+    .btn-resume {
+      border: none;
+      background: var(--emerald);
+      color: #070B0E;
+      border-radius: 7px;
+      padding: 5px 13px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: filter 0.14s ease;
+    }
+    .btn-resume:hover { filter: brightness(1.08); }
     .btn-panel {
       border: 1px solid var(--hairline);
       background: transparent;
@@ -304,6 +339,7 @@
 
     <div class="footer">
       <button id="btn-open-main" class="btn-panel" type="button">Abrir Painel</button>
+      <button id="btn-resume" class="btn-resume hidden" type="button">Iniciar</button>
       <button id="btn-panic" class="btn-panic" type="button">Parar Tudo</button>
     </div>
   </div>
@@ -319,7 +355,25 @@
     const stepEl = document.getElementById("step");
     const approvalBox = document.getElementById("approval-box");
     const approvalText = document.getElementById("approval-text");
+    const btnPanic = document.getElementById("btn-panic");
+    const btnResume = document.getElementById("btn-resume");
     let currentApprovalId = null;
+    let isPaused = false;
+
+    function applyPausedUi(paused, active = false, stepLabel) {
+      isPaused = Boolean(paused);
+      btnResume.classList.toggle("hidden", !isPaused);
+      btnPanic.classList.toggle("hidden", isPaused);
+      dotEl.classList.toggle("paused", isPaused);
+      dotEl.classList.toggle("live", !isPaused && Boolean(active));
+      if (isPaused) {
+        stepEl.textContent = "Pausado · clique em Iniciar para retomar";
+      } else if (stepLabel) {
+        stepEl.textContent = stepLabel;
+      } else {
+        stepEl.textContent = "Pronto · aguardando ação da IA";
+      }
+    }
 
     function invokeTauri(cmd, args = {}) {
       const inv = window.__TAURI__?.core?.invoke;
@@ -331,8 +385,18 @@
     document.getElementById("btn-panel").addEventListener("click", () => invokeTauri("show_main_window"));
     document.getElementById("btn-open-main").addEventListener("click", () => invokeTauri("show_main_window"));
 
-    document.getElementById("btn-panic").addEventListener("click", async () => {
+    btnPanic.addEventListener("click", async () => {
+      applyPausedUi(true, false);
       await fetch("/api/panic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).catch(() => {});
+    });
+
+    btnResume.addEventListener("click", async () => {
+      applyPausedUi(false, false, "Pronto · aguardando ação da IA");
+      await fetch("/api/resume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -365,6 +429,83 @@
       setTimeout(() => r.remove(), 560);
     }
 
+    function formatCursorTag(label) {
+      const clean = String(label || "").trim();
+      if (!clean || clean.toLowerCase() === "jarvis") return "Jarvis";
+      if (clean.startsWith("Jarvis ·")) return clean;
+      return `Jarvis · ${clean}`;
+    }
+
+    let lastCursorEventKey = "";
+    let lastCursorEventAt = 0;
+    let lastFrameDims = { width: 0, height: 0 };
+    let lastCursorState = null;
+
+    function mapNormToStagePct(xNorm, yNorm) {
+      const nx = Math.max(0, Math.min(1, typeof xNorm === "number" ? xNorm : 0.5));
+      const ny = Math.max(0, Math.min(1, typeof yNorm === "number" ? yNorm : 0.5));
+      const stageW = stageEl.clientWidth || 0;
+      const stageH = stageEl.clientHeight || 0;
+      const imgW = frameEl.naturalWidth || lastFrameDims.width || 0;
+      const imgH = frameEl.naturalHeight || lastFrameDims.height || 0;
+
+      if (stageW > 0 && stageH > 0 && imgW > 0 && imgH > 0) {
+        const scale = Math.min(stageW / imgW, stageH / imgH);
+        const drawnW = imgW * scale;
+        const drawnH = imgH * scale;
+        const offsetX = (stageW - drawnW) / 2;
+        const offsetY = (stageH - drawnH) / 2;
+        const xPct = ((offsetX + nx * drawnW) / stageW) * 100;
+        const yPct = ((offsetY + ny * drawnH) / stageH) * 100;
+        return {
+          xPct: Math.max(1.5, Math.min(98.5, xPct)),
+          yPct: Math.max(1.5, Math.min(98.5, yPct)),
+        };
+      }
+      return {
+        xPct: Math.max(2, Math.min(98, nx * 100)),
+        yPct: Math.max(2, Math.min(98, ny * 100)),
+      };
+    }
+
+    function positionPipCursor(xNorm, yNorm, label) {
+      const { xPct, yPct } = mapNormToStagePct(xNorm, yNorm);
+      cursorEl.style.left = `${xPct}%`;
+      cursorEl.style.top = `${yPct}%`;
+      cursorEl.classList.toggle("flip-left", xPct > 65);
+      cursorEl.classList.toggle("flip-up", yPct > 74);
+      cursorTagEl.textContent = formatCursorTag(label);
+      cursorEl.classList.add("visible");
+      return { xPct, yPct };
+    }
+
+    function updatePipCursor(xNorm, yNorm, label, isClick) {
+      lastCursorState = { xNorm, yNorm, label };
+      const { xPct, yPct } = positionPipCursor(xNorm, yNorm, label);
+      const key = `${Math.round(xPct)}:${Math.round(yPct)}:${Boolean(isClick)}:${label || ""}`;
+      const now = Date.now();
+      const isDup = key === lastCursorEventKey && now - lastCursorEventAt < 140;
+      lastCursorEventKey = key;
+      lastCursorEventAt = now;
+
+      if (isClick && !isDup) {
+        cursorEl.classList.add("clicking");
+        spawnRipple(xPct, yPct);
+        setTimeout(() => cursorEl.classList.remove("clicking"), 170);
+      }
+    }
+
+    frameEl.addEventListener("load", () => {
+      if (lastCursorState) {
+        positionPipCursor(lastCursorState.xNorm, lastCursorState.yNorm, lastCursorState.label);
+      }
+    });
+    window.addEventListener("resize", () => {
+      if (lastCursorState) {
+        positionPipCursor(lastCursorState.xNorm, lastCursorState.yNorm, lastCursorState.label);
+      }
+    });
+
     function connect() {
       const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${wsProto}//${location.host}/ws/pip`);
@@ -372,9 +513,8 @@
         try {
           const msg = JSON.parse(String(ev.data));
           if (msg.type === "pip_status") {
-            dotEl.classList.toggle("live", Boolean(msg.active));
             titleEl.textContent = msg.appName ? `Mini-TV · ${msg.appName}` : "Mini-TV Jarvis";
-            stepEl.textContent = msg.stepLabel || "Pronto";
+            applyPausedUi(Boolean(msg.paused), Boolean(msg.active), msg.stepLabel);
             if (msg.pendingApproval) {
               currentApprovalId = msg.pendingApproval.approvalId;
               approvalText.textContent = msg.pendingApproval.reason || `Autorizar clique em ${msg.pendingApproval.appName}?`;
@@ -384,29 +524,46 @@
               approvalBox.classList.remove("visible");
             }
           } else if (msg.type === "pip_frame") {
-            dotEl.classList.add("live");
+            if (!isPaused) {
+              dotEl.classList.remove("paused");
+              dotEl.classList.add("live");
+            }
             titleEl.textContent = `Mini-TV · ${msg.appName}`;
-            stepEl.textContent = msg.stepLabel || msg.windowTitle;
+            stepEl.textContent = isPaused ? "Pausado · clique em Iniciar para retomar" : (msg.stepLabel || msg.windowTitle);
+            if (typeof msg.width === "number" && msg.width > 0 && typeof msg.height === "number" && msg.height > 0) {
+              lastFrameDims = { width: msg.width, height: msg.height };
+            }
             frameEl.src = `data:${msg.mimeType};base64,${msg.dataBase64}`;
             frameEl.style.display = "block";
             standbyEl.style.display = "none";
-          } else if (msg.type === "pip_cursor") {
-            const xPct = Math.max(2, Math.min(98, (msg.xNorm || 0.5) * 100));
-            const yPct = Math.max(2, Math.min(98, (msg.yNorm || 0.5) * 100));
-            cursorEl.style.left = `${xPct}%`;
-            cursorEl.style.top = `${yPct}%`;
-            cursorTagEl.textContent = msg.label || "Jarvis";
-            cursorEl.classList.add("visible");
-            if (msg.state === "click" || msg.state === "double_click") {
-              cursorEl.classList.add("clicking");
-              spawnRipple(xPct, yPct);
-              setTimeout(() => cursorEl.classList.remove("clicking"), 170);
+            if (typeof msg.cursorXNorm === "number" && typeof msg.cursorYNorm === "number") {
+              updatePipCursor(msg.cursorXNorm, msg.cursorYNorm, msg.stepLabel || "Jarvis", Boolean(msg.click));
             }
+          } else if (msg.type === "pip_cursor") {
+            updatePipCursor(
+              msg.xNorm,
+              msg.yNorm,
+              msg.label || "Jarvis",
+              msg.state === "click" || msg.state === "double_click",
+            );
           }
         } catch {}
       };
       ws.onclose = () => setTimeout(connect, 2500);
     }
+    async function syncInitialPauseState() {
+      try {
+        const res = await fetch("/api/permissions");
+        if (res.ok) {
+          const cfg = await res.json();
+          if (typeof cfg?.paused === "boolean") {
+            applyPausedUi(cfg.paused, false);
+          }
+        }
+      } catch {}
+    }
+
+    void syncInitialPauseState();
     connect();
   </script>
 </body>

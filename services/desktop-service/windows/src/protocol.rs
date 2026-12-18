@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const DESKTOP_HELPER_VERSION: &str = "1.1.1";
+pub const DESKTOP_HELPER_VERSION: &str = "1.1.2";
 
 /// Hard denylist enforced directly inside the native binary (defense-in-depth, GAP-02).
 pub const HARD_DENIED_EXES: &[&str] = &[

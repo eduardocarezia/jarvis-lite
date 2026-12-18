@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-export const JARVIS_VERSION = "1.1.1";
+export const JARVIS_VERSION = "1.1.2";
 export const JARVIS_LITE_VERSION = JARVIS_VERSION;
 export const JARVIS_PRODUCT_NAME = "Jarvis";
 export const DEFAULT_BRIDGE_HOST = "127.0.0.1";
@@ -22,6 +22,7 @@ export interface TabInfo {
   active: boolean;
   favIconUrl?: string;
   status?: string;
+  groupId?: number;
   managedByJarvis?: boolean;
 }
 
@@ -124,7 +125,9 @@ export type ChromeActionName =
   | "list_media"
   | "download_media"
   | "set_agent_active"
-  | "ensure_jarvis_window";
+  | "ensure_jarvis_group"
+  | "ensure_jarvis_window"
+  | "close_managed_tabs";
 
 export interface RpcRequest {
   type: "rpc_request";
@@ -184,10 +187,33 @@ export interface SidebarListBridgesMessage {
   type: "sidebar_list_bridges";
 }
 
+export interface ChromePipFramePayload {
+  tabId: number;
+  appName: string;
+  windowTitle: string;
+  url?: string;
+  width: number;
+  height: number;
+  mimeType: "image/jpeg" | "image/png";
+  dataBase64: string;
+  stepLabel: string;
+  cursorXNorm?: number;
+  cursorYNorm?: number;
+  click?: boolean;
+  cursorState?: PipCursorState;
+  managedByJarvis?: boolean;
+  ts: number;
+}
+
+export interface ExtensionChromePipFrameMessage extends ChromePipFramePayload {
+  type: "chrome_pip_frame";
+}
+
 export type ExtensionToBridgeMessage =
   | ExtensionHelloMessage
   | ExtensionTabsUpdatedMessage
   | ExtensionPausedMessage
+  | ExtensionChromePipFrameMessage
   | RpcResponse
   | SidebarRunHarnessMessage
   | SidebarCancelHarnessMessage
@@ -198,6 +224,7 @@ export type BridgeToExtensionMessage =
   | RpcRequest
   | { type: "ping"; ts: number }
   | { type: "bridge_ready"; protocolVersion: number; mcpUrl: string }
+  | { type: "paused_state"; paused: boolean }
   | { type: "harness_bridges"; bridges: HarnessBridgeDescriptor[]; activeRuns: HarnessRunRecord[] }
   | { type: "harness_started"; run: HarnessRunRecord }
   | { type: "harness_chunk"; runId: string; stream: "stdout" | "stderr"; chunk: string }
@@ -353,6 +380,7 @@ export type PipStreamEvent =
       type: "pip_status";
       active: boolean;
       paused: boolean;
+      state?: "idle" | "active" | "paused";
       source?: "desktop" | "chrome";
       appName?: string;
       windowTitle?: string;
@@ -370,6 +398,10 @@ export type PipStreamEvent =
       mimeType: "image/jpeg" | "image/webp" | "image/png";
       dataBase64: string;
       stepLabel: string;
+      cursorXNorm?: number;
+      cursorYNorm?: number;
+      click?: boolean;
+      tabId?: number;
       ts: number;
     }
   | {
@@ -632,7 +664,8 @@ export type PanelStreamEvent =
   | { type: "harness_chunk"; runId: string; stream: "stdout" | "stderr"; chunk: string }
   | { type: "harness_failover"; fromRunId: string; toRunId: string; fromName: string; toName: string; reason: string }
   | { type: "recordings_updated"; recordings: RecordingsSnapshot }
-  | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] };
+  | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] }
+  | { type: "chrome_pip_frame"; frame: ChromePipFramePayload };
 
 export interface BridgeHealthResponse {
   ok: boolean;

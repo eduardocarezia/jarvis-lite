@@ -1141,6 +1141,10 @@ export class HarnessBridgeService {
     return this.runs.slice(0, 20).map((r) => ({ ...r }));
   }
 
+  hasActiveRuns(): boolean {
+    return this.activeProcs.size > 0;
+  }
+
   startRun(input: {
     bridgeId: string;
     prompt: string;

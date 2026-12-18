@@ -421,8 +421,10 @@
   }
 
   function clampCoords(x: number, y: number): { x: number; y: number } {
-    const maxW = Math.max(20, window.innerWidth - 14);
-    const maxH = Math.max(20, window.innerHeight - 14);
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const maxW = Math.max(20, vw - 14);
+    const maxH = Math.max(20, vh - 14);
     return {
       x: Math.max(4, Math.min(maxW, Math.round(x))),
       y: Math.max(4, Math.min(maxH, Math.round(y))),
@@ -431,7 +433,22 @@
 
   function formatBadge(actionLabel?: string): string {
     const clean = actionLabel?.trim();
-    return clean ? `▸ ${clean}` : "Jarvis";
+    if (!clean || clean.toLowerCase() === "jarvis") return "Jarvis";
+    if (clean.startsWith("Jarvis ·")) return clean;
+    return `Jarvis · ${clean}`;
+  }
+
+  function activateOverlayIfNeeded(actionLabel?: string): void {
+    ensureOverlay();
+    if (!isOverlayActive) {
+      isOverlayActive = true;
+      applyHostVisibility();
+      borderEl?.classList.add("active");
+      stopBarEl?.classList.add("visible");
+    }
+    if (stopLabelEl && actionLabel) {
+      stopLabelEl.textContent = formatBadge(actionLabel);
+    }
   }
 
   function scheduleCursorIdleFade(): void {
@@ -485,8 +502,7 @@
     rect?: HighlightRect,
     clickDelayMs = 170,
   ): void {
-    if (!isOverlayActive) return;
-    ensureOverlay();
+    activateOverlayIfNeeded(actionLabel);
     if (!cursorEl || !cursorTagEl) return;
 
     if (readStepTimer) {
@@ -508,7 +524,8 @@
     lastCursorY = clampedY;
 
     cursorTagEl.textContent = formatBadge(actionLabel);
-    cursorEl.classList.toggle("flip-left", clampedX > window.innerWidth - 165);
+    const vw = window.innerWidth || 1280;
+    cursorEl.classList.toggle("flip-left", clampedX > vw - 185);
     cursorEl.classList.add("visible");
     cursorEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
 
@@ -542,10 +559,6 @@
     targetY?: number,
     rect?: HighlightRect,
   ): void {
-    if (!isOverlayActive) return;
-    ensureOverlay();
-    if (!cursorEl) return;
-
     const defaultLabel =
       direction === "up"
         ? "Scroll ↑"
@@ -555,13 +568,15 @@
             ? "Scroll →"
             : "Scroll ↓";
     const badge = label || defaultLabel;
+    activateOverlayIfNeeded(badge);
+    if (!cursorEl) return;
 
     if (typeof targetX === "number" && typeof targetY === "number") {
       moveCursor(targetX, targetY, badge, false, rect);
       spawnScrollTrail(targetX, targetY, direction);
     } else {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
       const anchorX = Math.max(Math.round(vw * 0.25), Math.min(Math.round(vw * 0.75), lastCursorX));
       const anchorY = Math.max(Math.round(vh * 0.25), Math.min(Math.round(vh * 0.75), lastCursorY));
 
@@ -611,11 +626,10 @@
   }
 
   function animateRead(label = "Lendo"): void {
-    if (!isOverlayActive) return;
-    ensureOverlay();
+    activateOverlayIfNeeded(label);
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
     const p1x = Math.round(vw * 0.36);
     const p1y = Math.round(vh * 0.32);
     const p2x = Math.round(vw * 0.62);
@@ -630,8 +644,7 @@
   }
 
   function showCursorFeedback(label: string): void {
-    if (!isOverlayActive) return;
-    ensureOverlay();
+    activateOverlayIfNeeded(label);
     const now = Date.now();
     const isDuplicate = label === lastFeedbackLabel && now - lastFeedbackAt < 350;
     lastFeedbackLabel = label;
@@ -652,15 +665,19 @@
       if (!borderEl) return;
       borderEl.classList.add("active");
       if (stopBarEl) {
-        if (stopLabelEl) stopLabelEl.textContent = label ? `Jarvis · ${label}` : "Jarvis operando esta aba";
+        if (stopLabelEl) stopLabelEl.textContent = label ? formatBadge(label) : "Jarvis operando esta aba";
         stopBarEl.classList.add("visible");
       }
 
       if (label === "Print ✓") {
         showCursorFeedback("Print ✓");
-      } else if (cursorEl && !cursorEl.classList.contains("visible")) {
-        const pos = clampCoords(lastCursorX, lastCursorY);
-        moveCursor(pos.x, pos.y, undefined, false);
+      } else if (cursorEl) {
+        if (!cursorEl.classList.contains("visible")) {
+          const pos = clampCoords(lastCursorX, lastCursorY);
+          moveCursor(pos.x, pos.y, label, false);
+        } else if (cursorTagEl && label) {
+          cursorTagEl.textContent = formatBadge(label);
+        }
       }
     } else {
       isOverlayActive = false;

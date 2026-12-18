@@ -34,3 +34,12 @@ Se o usuário pediu para instalar o **Jarvis** a partir deste pacote `.zip`, exe
 4. **Valide** `GET http://127.0.0.1:47830/health` retornando `"ok": true`.
 5. **Conecte o MCP** no cliente atual do usuário apontando para `http://127.0.0.1:47830/mcp` (HTTP) ou `~/.jarvis-lite/runtime/bin/jarvis-lite-whatsapp mcp-stdio --url http://127.0.0.1:47830/mcp` (`stdio`).
 6. **Avise o usuário** que o painel já abriu em `http://127.0.0.1:47830` para liberar as permissões, ativar o Chrome em 1 clique e conectar o WhatsApp via QR Code.
+
+---
+
+## O que vem no Jarvis v1.1.2
+
+- **Paridade 100% com `antigravity-in-chrome`:** as 24 tools MCP `chrome_*` com os mesmos nomes e parâmetros, e os endpoints de debug `POST /api/rpc`, `GET /api/tabs`, `GET /api/actions` e `GET /api/media` (todos exigem o token local e passam pelo escudo anti-CSRF).
+- **Grupo de guias headless `Jarvis`:** as guias de trabalho abrem num grupo recolhido e fecham sozinhas (guia e grupo) ao concluir.
+- **View do Cursor:** overlay na página, Mini-TV PiP e Sidebar do Chrome mostram o cursor do agente ao vivo.
+- **Botão `Iniciar` no PiP:** retoma o Jarvis depois de um `Parar Tudo` (`POST /api/resume`).

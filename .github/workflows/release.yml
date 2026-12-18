@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
       release_tag:
-        description: "Target release tag (e.g. v1.1.1) when attach_run_id is set"
+        description: "Target release tag (e.g. v1.1.2) when attach_run_id is set"
         required: false
         default: ""
 

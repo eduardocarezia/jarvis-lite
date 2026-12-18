@@ -567,6 +567,20 @@ body {
   color: #070B0E;
 }
 
+.btn-stop.is-paused {
+  border-color: var(--emerald);
+  background: var(--emerald);
+  color: #070B0E;
+  font-weight: 600;
+}
+
+.btn-stop.is-paused:hover {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #070B0E;
+  filter: brightness(1.08);
+}
+
 .btn-danger {
   appearance: none;
   border: 1px solid rgba(248, 113, 113, 0.4);

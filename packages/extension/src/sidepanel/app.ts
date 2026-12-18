@@ -7,6 +7,7 @@ import {
   type ActionLogEntry,
   type ActiveAgentTabInfo,
   type BridgeToExtensionMessage,
+  type ChromePipFramePayload,
   type HarnessBridgeDescriptor,
   type HarnessRunRecord,
   type PanelStreamEvent,
@@ -35,6 +36,10 @@ let isPaused = false;
 let currentTabs: TabInfo[] = [];
 let actionLogs: ActionLogEntry[] = [];
 let activeAgentTab: ActiveAgentTabInfo | null = null;
+let latestPipFrame: ChromePipFramePayload | null = null;
+let pipPreviewIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPreviewRippleKey = "";
+let lastPreviewRippleAt = 0;
 let bridges: HarnessBridgeDescriptor[] = [];
 let activeRunId: string | null = null;
 let bridgeCreatorPrompt = "";
@@ -47,9 +52,16 @@ const pauseLabel = document.getElementById("pause-label")!;
 const agentBar = document.getElementById("agent-bar")!;
 const agentTitle = document.getElementById("agent-title")!;
 const agentAction = document.getElementById("agent-action")!;
+const agentPreview = document.getElementById("agent-preview")!;
+const agentPreviewImg = document.getElementById("agent-preview-img") as HTMLImageElement;
+const agentPreviewCursor = document.getElementById("agent-preview-cursor")!;
+const agentPreviewCursorTag = document.getElementById("agent-preview-cursor-tag")!;
 const btnJumpTab = document.getElementById("btn-jump-tab") as HTMLButtonElement;
 const btnPanicStop = document.getElementById("btn-panic-stop") as HTMLButtonElement;
 const activityCount = document.getElementById("activity-count")!;
+const jarvisTabsCount = document.getElementById("jarvis-tabs-count")!;
+const jarvisTabsList = document.getElementById("jarvis-tabs-list")!;
+const btnCloseAllJarvis = document.getElementById("btn-close-all-jarvis") as HTMLButtonElement;
 const tabsCount = document.getElementById("tabs-count")!;
 const tabsList = document.getElementById("tabs-list")!;
 const actionsList = document.getElementById("actions-list")!;
@@ -105,6 +117,109 @@ async function loadBundledGatewayConfig(): Promise<{ port?: number; token?: stri
   }
 }
 
+function formatCursorBadge(label?: string): string {
+  const clean = (label || "").trim();
+  if (!clean || clean.toLowerCase() === "jarvis") return "Jarvis";
+  if (clean.startsWith("Jarvis ·")) return clean;
+  return `Jarvis · ${clean}`;
+}
+
+function spawnPreviewRipple(xPct: number, yPct: number): void {
+  const ripple = document.createElement("div");
+  ripple.className = "sp-ripple";
+  ripple.style.left = `${xPct}%`;
+  ripple.style.top = `${yPct}%`;
+  agentPreview.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 540);
+}
+
+function clearLivePreview(): void {
+  if (pipPreviewIdleTimer) {
+    clearTimeout(pipPreviewIdleTimer);
+    pipPreviewIdleTimer = null;
+  }
+  latestPipFrame = null;
+  agentPreview.classList.add("hidden");
+  agentPreviewCursor.classList.remove("visible", "clicking");
+  updateStatus();
+}
+
+function mapPreviewNormToPct(
+  xNorm: number | undefined,
+  yNorm: number | undefined,
+  fallbackW?: number,
+  fallbackH?: number,
+): { xPct: number; yPct: number } {
+  const nx = Math.max(0, Math.min(1, typeof xNorm === "number" ? xNorm : 0.5));
+  const ny = Math.max(0, Math.min(1, typeof yNorm === "number" ? yNorm : 0.42));
+  const stageW = agentPreview.clientWidth || 0;
+  const stageH = agentPreview.clientHeight || 0;
+  const imgW = agentPreviewImg.naturalWidth || fallbackW || 0;
+  const imgH = agentPreviewImg.naturalHeight || fallbackH || 0;
+
+  if (stageW > 0 && stageH > 0 && imgW > 0 && imgH > 0) {
+    const scale = Math.min(stageW / imgW, stageH / imgH);
+    const drawnW = imgW * scale;
+    const drawnH = imgH * scale;
+    const offsetX = (stageW - drawnW) / 2;
+    const offsetY = (stageH - drawnH) / 2;
+    const xPct = ((offsetX + nx * drawnW) / stageW) * 100;
+    const yPct = ((offsetY + ny * drawnH) / stageH) * 100;
+    return {
+      xPct: Math.max(1.5, Math.min(98.5, xPct)),
+      yPct: Math.max(1.5, Math.min(98.5, yPct)),
+    };
+  }
+  return {
+    xPct: Math.max(2, Math.min(98, nx * 100)),
+    yPct: Math.max(2, Math.min(98, ny * 100)),
+  };
+}
+
+function positionPreviewCursor(frame: ChromePipFramePayload): { xPct: number; yPct: number } {
+  const { xPct, yPct } = mapPreviewNormToPct(frame.cursorXNorm, frame.cursorYNorm, frame.width, frame.height);
+  agentPreviewCursor.style.left = `${xPct}%`;
+  agentPreviewCursor.style.top = `${yPct}%`;
+  agentPreviewCursor.classList.toggle("flip-left", xPct > 65);
+  agentPreviewCursor.classList.toggle("flip-up", yPct > 72);
+  agentPreviewCursorTag.textContent = formatCursorBadge(frame.stepLabel);
+  agentPreviewCursor.classList.add("visible");
+  return { xPct, yPct };
+}
+
+function applyLivePipFrame(frame: ChromePipFramePayload): void {
+  latestPipFrame = frame;
+  if (pipPreviewIdleTimer) clearTimeout(pipPreviewIdleTimer);
+  pipPreviewIdleTimer = setTimeout(() => {
+    pipPreviewIdleTimer = null;
+    if (!activeAgentTab) {
+      latestPipFrame = null;
+      agentPreview.classList.add("hidden");
+      agentPreviewCursor.classList.remove("visible", "clicking");
+      updateStatus();
+    }
+  }, 16_000);
+
+  agentPreviewImg.src = `data:${frame.mimeType};base64,${frame.dataBase64}`;
+  agentPreview.classList.remove("hidden");
+
+  const { xPct, yPct } = positionPreviewCursor(frame);
+
+  if (frame.click) {
+    const key = `${frame.tabId}:${Math.round(xPct)}:${Math.round(yPct)}:${frame.ts}`;
+    const now = Date.now();
+    if (key !== lastPreviewRippleKey || now - lastPreviewRippleAt > 180) {
+      lastPreviewRippleKey = key;
+      lastPreviewRippleAt = now;
+      agentPreviewCursor.classList.add("clicking");
+      spawnPreviewRipple(xPct, yPct);
+      setTimeout(() => agentPreviewCursor.classList.remove("clicking"), 170);
+    }
+  }
+
+  updateStatus();
+}
+
 function updateStatus(): void {
   offlineBanner.classList.toggle("hidden", bridgeOnline);
   statusDot.classList.remove("connected", "paused", "offline");
@@ -125,12 +240,17 @@ function updateStatus(): void {
 
   pauseLabel.textContent = isPaused ? "Retomar" : "Pausar";
 
-  if (activeAgentTab) {
+  if (activeAgentTab || latestPipFrame) {
     agentBar.classList.remove("hidden");
-    agentTitle.textContent = activeAgentTab.title || `Aba #${activeAgentTab.tabId}`;
-    agentAction.textContent = activeAgentTab.label;
+    agentTitle.textContent =
+      activeAgentTab?.title ||
+      latestPipFrame?.windowTitle ||
+      `Guia #${activeAgentTab?.tabId ?? latestPipFrame?.tabId ?? ""}`;
+    agentAction.textContent = formatCursorBadge(activeAgentTab?.label || latestPipFrame?.stepLabel);
+    agentPreview.classList.toggle("hidden", !latestPipFrame);
   } else {
     agentBar.classList.add("hidden");
+    agentPreview.classList.add("hidden");
   }
 }
 
@@ -201,12 +321,38 @@ function setRunningUi(running: boolean, statusLabel?: string): void {
 }
 
 function renderTabs(): void {
-  tabsCount.textContent = String(currentTabs.length);
-  if (currentTabs.length === 0) {
-    tabsList.innerHTML = `<div class="empty">Nenhuma aba detectada.</div>`;
+  const jarvisTabs = currentTabs.filter((t) => t.managedByJarvis);
+  const userTabs = currentTabs.filter((t) => !t.managedByJarvis);
+
+  jarvisTabsCount.textContent = String(jarvisTabs.length);
+  btnCloseAllJarvis.classList.toggle("hidden", jarvisTabs.length === 0);
+  if (jarvisTabs.length === 0) {
+    jarvisTabsList.innerHTML = `<div class="empty">Nenhuma guia headless aberta. O grupo "Jarvis" nasce automaticamente quando a IA navegar e fecha ao terminar.</div>`;
+  } else {
+    jarvisTabsList.innerHTML = jarvisTabs
+      .map(
+        (t) => `<div class="item">
+          <div class="item-row">
+            <div class="item-main">
+              <div class="item-title">${t.active ? "● " : ""}${esc(t.title || "(sem título)")}</div>
+              <div class="item-sub">${esc(t.url)}</div>
+            </div>
+            <div class="item-actions">
+              <button class="btn-ghost btn-xs" type="button" data-jarvis-jump="${t.id}">Ver aba</button>
+              <button class="btn-danger btn-xs" type="button" data-jarvis-close="${t.id}">Fechar</button>
+            </div>
+          </div>
+        </div>`,
+      )
+      .join("");
+  }
+
+  tabsCount.textContent = String(userTabs.length);
+  if (userTabs.length === 0) {
+    tabsList.innerHTML = `<div class="empty">Nenhuma aba sua detectada.</div>`;
     return;
   }
-  tabsList.innerHTML = currentTabs
+  tabsList.innerHTML = userTabs
     .slice(0, 14)
     .map(
       (t) => `<div class="item">
@@ -296,9 +442,16 @@ function connectWs(): void {
           isPaused = msg.paused;
           currentTabs = msg.tabs;
           activeAgentTab = msg.activeAgentTab ?? null;
+          if (latestPipFrame && !currentTabs.some((t) => t.id === latestPipFrame!.tabId)) {
+            clearLivePreview();
+          } else if (!activeAgentTab && isPaused) {
+            clearLivePreview();
+          }
           inputMcpUrl.value = msg.mcpUrl;
           updateStatus();
           renderTabs();
+        } else if (msg.type === "chrome_pip_frame") {
+          applyLivePipFrame(msg.frame);
         } else if (msg.type === "action_log") {
           const idx = actionLogs.findIndex((x) => x.id === msg.entry.id);
           if (idx >= 0) actionLogs[idx] = msg.entry;
@@ -324,8 +477,12 @@ function connectWs(): void {
   }
 }
 
-// Live streaming events relayed from service-worker
+// Live streaming events & live cursor frames relayed from service-worker
 chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === "jarvis_chrome_pip_frame" && message.frame) {
+    applyLivePipFrame(message.frame as ChromePipFramePayload);
+    return;
+  }
   if (message?.type !== "jarvis_harness_event" || !message.event) return;
   const ev = message.event as BridgeToExtensionMessage;
   if (ev.type === "harness_bridges") {
@@ -449,6 +606,7 @@ btnPause.addEventListener("click", async () => {
 });
 
 btnPanicStop.addEventListener("click", async () => {
+  clearLivePreview();
   try {
     await fetch(`${bridgeHttpUrl}/api/panic`, {
       method: "POST",
@@ -461,14 +619,47 @@ btnPanicStop.addEventListener("click", async () => {
   }
 });
 
+agentPreviewImg.addEventListener("load", () => {
+  if (latestPipFrame) positionPreviewCursor(latestPipFrame);
+});
+window.addEventListener("resize", () => {
+  if (latestPipFrame) positionPreviewCursor(latestPipFrame);
+});
+
 btnOpenPanel.addEventListener("click", () => {
   void chrome.tabs.create({ url: bridgeHttpUrl });
 });
 
 btnJumpTab.addEventListener("click", () => {
-  if (activeAgentTab?.tabId) {
-    void chrome.tabs.update(activeAgentTab.tabId, { active: true });
+  const targetTabId = activeAgentTab?.tabId ?? latestPipFrame?.tabId;
+  if (targetTabId) {
+    void chrome.tabs.update(targetTabId, { active: true });
   }
+});
+
+jarvisTabsList.addEventListener("click", (ev) => {
+  const target = ev.target as HTMLElement | null;
+  if (!target) return;
+  const jumpBtn = target.closest<HTMLButtonElement>("[data-jarvis-jump]");
+  if (jumpBtn) {
+    const tabId = Number(jumpBtn.dataset.jarvisJump);
+    if (Number.isFinite(tabId) && tabId > 0) {
+      void chrome.tabs.update(tabId, { active: true });
+    }
+    return;
+  }
+  const closeBtn = target.closest<HTMLButtonElement>("[data-jarvis-close]");
+  if (closeBtn) {
+    const tabId = Number(closeBtn.dataset.jarvisClose);
+    if (Number.isFinite(tabId) && tabId > 0) {
+      void chrome.runtime.sendMessage({ type: "jarvis_close_tab", tabId }).then(() => fetchStatus());
+    }
+  }
+});
+
+btnCloseAllJarvis.addEventListener("click", () => {
+  clearLivePreview();
+  void chrome.runtime.sendMessage({ type: "jarvis_close_all_managed_tabs" }).then(() => fetchStatus());
 });
 
 btnSaveBridge.addEventListener("click", async () => {
@@ -533,6 +724,17 @@ async function init(): Promise<void> {
   inputBridgeUrl.value = bridgeHttpUrl;
   inputMcpUrl.value = `${bridgeHttpUrl}/mcp`;
   await fetchStatus();
+  try {
+    const latest = (await chrome.runtime.sendMessage({ type: "jarvis_get_latest_pip_frame" })) as {
+      ok?: boolean;
+      frame?: ChromePipFramePayload | null;
+    };
+    if (latest?.ok && latest.frame && currentTabs.some((t) => t.id === latest.frame!.tabId)) {
+      applyLivePipFrame(latest.frame);
+    }
+  } catch {
+    // ignore
+  }
   if (typeof stored[STORAGE_BRIDGE_ID_KEY] === "string" && stored[STORAGE_BRIDGE_ID_KEY]) {
     if (bridges.some((b) => b.id === stored[STORAGE_BRIDGE_ID_KEY])) {
       selectBridge.value = stored[STORAGE_BRIDGE_ID_KEY];

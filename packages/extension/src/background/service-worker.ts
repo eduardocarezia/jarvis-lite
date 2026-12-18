@@ -5,6 +5,7 @@ import {
   DEFAULT_BRIDGE_HOST,
   DEFAULT_BRIDGE_PORT,
   type BridgeToExtensionMessage,
+  type ChromePipFramePayload,
   type ExtensionToBridgeMessage,
 } from "@jarvis-lite/shared";
 import { CdpDebuggerManager } from "./cdp-debugger.js";
@@ -16,9 +17,14 @@ const STORAGE_BRIDGE_URL_KEY = "jarvisBridgeUrl";
 const STORAGE_TOKEN_KEY = "jarvisGatewayToken";
 const DEFAULT_HTTP_URL = `http://${DEFAULT_BRIDGE_HOST}:${DEFAULT_BRIDGE_PORT}`;
 
+let latestPipFrame: ChromePipFramePayload | null = null;
 const cdp = new CdpDebuggerManager();
 const mediaSniffer = new MediaSniffer();
-const controller = new TabController(cdp, mediaSniffer);
+const controller = new TabController(cdp, mediaSniffer, (frame) => {
+  latestPipFrame = frame;
+  sendToBridge({ type: "chrome_pip_frame", ...frame });
+  void chrome.runtime.sendMessage({ type: "jarvis_chrome_pip_frame", frame }).catch(() => {});
+});
 
 let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -134,6 +140,11 @@ async function connectBridge(): Promise<void> {
           sendToBridge({ type: "pong", ts: Date.now() });
           return;
         }
+        if (msg.type === "paused_state") {
+          isPaused = Boolean(msg.paused);
+          updateBadge(isPaused ? "paused" : "connected");
+          return;
+        }
         if (
           msg.type === "harness_bridges" ||
           msg.type === "harness_started" ||
@@ -209,17 +220,31 @@ const triggerTabSync = () => {
 
 chrome.tabs.onActivated.addListener(triggerTabSync);
 chrome.tabs.onCreated.addListener(triggerTabSync);
-chrome.tabs.onRemoved.addListener(triggerTabSync);
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (latestPipFrame?.tabId === tabId) {
+    latestPipFrame = null;
+  }
+  triggerTabSync();
+});
 chrome.tabs.onUpdated.addListener((_, changeInfo) => {
-  if (changeInfo.status === "complete" || changeInfo.title || changeInfo.url) {
+  if (
+    changeInfo.status === "complete" ||
+    changeInfo.title ||
+    changeInfo.url ||
+    changeInfo.groupId !== undefined
+  ) {
     triggerTabSync();
   }
 });
+chrome.tabGroups?.onRemoved?.addListener(triggerTabSync);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "agy_user_takeover" || message?.type === "jarvis_user_takeover") {
     isPaused = true;
     updateBadge("paused");
+    if (message.panicAll) {
+      void controller.execute("close_managed_tabs", { force: true, reason: "user_panic" }).catch(() => {});
+    }
     sendToBridge({
       type: "agent_paused",
       paused: true,
@@ -263,10 +288,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "jarvis_get_latest_pip_frame") {
+    sendResponse({ ok: true, frame: latestPipFrame });
+    return true;
+  }
+
+  if (message?.type === "jarvis_close_tab" && typeof message.tabId === "number") {
+    void (async () => {
+      try {
+        const res = await controller.execute("close_tab", { tabId: message.tabId });
+        if (latestPipFrame?.tabId === message.tabId) latestPipFrame = null;
+        await broadcastTabs();
+        sendResponse({ ok: true, result: res });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (message?.type === "jarvis_close_all_managed_tabs") {
+    void (async () => {
+      try {
+        const res = await controller.execute("close_managed_tabs", {
+          force: true,
+          includeKeepOpen: true,
+          reason: "sidepanel_close_all",
+        });
+        latestPipFrame = null;
+        await broadcastTabs();
+        sendResponse({ ok: true, result: res });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return true;
+  }
+
   if (message?.type === "jarvis_get_active_tab_context") {
     void (async () => {
       try {
-        const tab = await controller.resolveTab();
+        const tab = await controller.resolveTab(undefined, { preferManagedHeadless: false });
         let textExcerpt = "";
         if (tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
           try {

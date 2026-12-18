@@ -19,8 +19,8 @@ import (
 
 var (
 	ErrInvalidInput = errors.New("invalid request")
-	ErrSendDisabled = errors.New("envio de mensagens está desativado no Jarvis Lite. Ative a chave 'Permitir envio pelo MCP' no painel para liberar")
-	ErrNotConnected = errors.New("WhatsApp não está conectado. Escaneie o QR Code no painel do Jarvis Lite")
+	ErrSendDisabled = errors.New("envio de mensagens está desativado no Jarvis. Ative a chave 'Permitir envio pelo MCP' no painel para liberar")
+	ErrNotConnected = errors.New("WhatsApp não está conectado. Escaneie o QR Code no painel do Jarvis")
 )
 
 type EventEmitter func(topic, event string, payload map[string]any)

@@ -81,9 +81,11 @@ export interface DownloadMediaOptions {
   audioUrl?: string;
   kind?: MediaKind;
   filename?: string;
+  subfolder?: string;
   referer?: string;
   drmProtected?: boolean;
   outputDir?: string;
+  tabId?: number;
 }
 
 export class MediaDownloadService {
@@ -221,7 +223,9 @@ export class MediaDownloadService {
         {
           url: opts.url,
           filename: opts.filename,
-          subfolder: "jarvis-lite-media",
+          subfolder: opts.subfolder ?? "jarvis-lite-media",
+          ...(opts.referer ? { referer: opts.referer } : {}),
+          ...(typeof opts.tabId === "number" ? { tabId: opts.tabId } : {}),
         },
       );
       return {

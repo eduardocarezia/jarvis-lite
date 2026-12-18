@@ -31,13 +31,33 @@
   </div>
 
   <div id="agent-bar" class="agent-bar hidden">
-    <div class="agent-info">
-      <div id="agent-title" class="agent-title"></div>
-      <div id="agent-action" class="agent-action"></div>
+    <div class="agent-bar-head">
+      <div class="agent-info">
+        <div class="agent-title-row">
+          <span class="agent-live-dot"></span>
+          <div id="agent-title" class="agent-title"></div>
+        </div>
+        <div id="agent-action" class="agent-action"></div>
+      </div>
+      <div class="agent-bar-actions">
+        <button id="btn-jump-tab" class="btn-ghost btn-xs" type="button">Ver aba</button>
+        <button id="btn-panic-stop" class="btn-danger btn-xs" type="button">Parar</button>
+      </div>
     </div>
-    <div class="agent-bar-actions">
-      <button id="btn-jump-tab" class="btn-ghost btn-xs" type="button">Ver aba</button>
-      <button id="btn-panic-stop" class="btn-danger btn-xs" type="button">Parar</button>
+    <div id="agent-preview" class="agent-preview hidden">
+      <img id="agent-preview-img" class="agent-preview-img" alt="Visualização ao vivo da guia controlada pelo Jarvis" />
+      <div id="agent-preview-cursor" class="sp-cursor">
+        <svg class="sp-cursor-svg" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="spCursorGrad" x1="3" y1="3" x2="23" y2="23" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#a8ffed"/>
+              <stop offset="100%" stop-color="#4ADE80"/>
+            </linearGradient>
+          </defs>
+          <path d="M4 3L23.5 11.8L14.8 14.8L11.4 24L4 3Z" fill="url(#spCursorGrad)" stroke="#070B0E" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        <span id="agent-preview-cursor-tag" class="sp-cursor-tag">Jarvis</span>
+      </div>
     </div>
   </div>
 
@@ -93,7 +113,17 @@
   <section id="view-activity" class="view">
     <div class="section">
       <div class="row-between">
-        <span class="label">Abas abertas</span>
+        <span class="label">Grupo Jarvis (headless)</span>
+        <div class="row-inline">
+          <button id="btn-close-all-jarvis" class="link-btn hidden" type="button">Fechar todas</button>
+          <span id="jarvis-tabs-count" class="badge badge-jarvis">0</span>
+        </div>
+      </div>
+      <div id="jarvis-tabs-list" class="list"></div>
+    </div>
+    <div class="section">
+      <div class="row-between">
+        <span class="label">Suas abas</span>
         <span id="tabs-count" class="badge">0</span>
       </div>
       <div id="tabs-list" class="list"></div>

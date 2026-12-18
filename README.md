@@ -24,16 +24,16 @@ Se preferir baixar manualmente na aba [Releases](https://github.com/eduardocarez
 - **Windows (Portátil):** `Jarvis-*-win64-portable.zip`
 - **Kits Zero-Terminal para IA:** `jarvis-lite-kit-*-darwin-arm64.zip` e `jarvis-lite-kit-*-win32-x64.zip` (veja [`INSTALADOR.md`](./INSTALADOR.md))
 
-## O que o Jarvis v1.1.1 entrega
+## O que o Jarvis v1.1.2 entrega
 
 1. **Controle de PC em Segundo Plano (5 Camadas Off-Focus · macOS 13+ & Windows 10/11):**
-   - **Camada 0:** Protocolos diretos (`whatsmeow` no WhatsApp + Extensão Chrome MV3 em janela dedicada mantendo logins).
+   - **Camada 0:** Protocolos diretos (`whatsmeow` no WhatsApp + Extensão Chrome MV3 em **grupo de guias headless recolhido `Jarvis`** mantendo logins sem abrir janela extra nem deixar guias soltas, com **fechamento automático** da guia e do grupo ao concluir).
    - **Camada 1:** Acessibilidade nativa (`AXUIElement` com `AXManualAccessibility` no macOS · `IUIAutomation8` real no Windows — zero `CreateDesktopW`/DPAPI).
    - **Camada 2:** OCR offline nativo (`Apple Vision` pt-BR/en-US · `Windows.Media.Ocr`) + screenshots JPEG compactos com correção exata de Retina/DPI (`PerMonitorV2`).
    - **Camada 3:** Verificação pós-ação (diff visual ROI) + memória de estratégia por app (`app-strategies.json`).
    - **Camada 4 (Aprovação 1-Clique — Two-Phase Async MCP):** quando um app recusa controle em segundo plano, o Jarvis **nunca rouba seu foco silenciosamente** — acende o **Notch (macOS)** / **Jarvis Pill & Mini-TV (Windows)** pedindo 1 clique (*"Aprovar neste app por 15 min"* ou *"Só 1x"*).
-2. **Notch Nativo (macOS) + Bandeja/Pill (Windows) → Mini-TV PiP com Cursor Animado:**
-   - Notch integrado no topo do MacBook (ou Pill na bandeja do Windows) para acompanhar ações e abrir/fechar a **Mini-TV PiP** ao vivo com **cursor animado do Jarvis** + botão **Parar Tudo** (`Cmd+Opt+Shift+Esc` / `Ctrl+Alt+Shift+Esc`).
+2. **Notch Nativo (macOS) + Bandeja/Pill (Windows) → Mini-TV PiP & View do Cursor ao Vivo:**
+   - Notch integrado no topo do MacBook (ou Pill na bandeja do Windows) para acompanhar ações e abrir/fechar a **Mini-TV PiP** ao vivo com **View do Cursor** completa (overlay animado direto na página + preview pixel-exato em tempo real na Mini-TV PiP e na Sidebar do Chrome), botão **Iniciar** (`POST /api/resume` sincronizado) e botão **Parar Tudo** (`Cmd+Opt+Shift+Esc` / `Ctrl+Alt+Shift+Esc`).
 3. **Interface Step-by-Step + Painel Nativo Swift 1-Grab + Assinatura Persistente (macOS):**
    - Fluxo guiado passo a passo com logo oficial do Jarvis, painel nativo Swift com ícone arrastável em 1 gesto (`NSDraggingSession`) para liberar Acessibilidade/Gravação de Tela e **assinatura persistente** que preserva as permissões TCC entre futuras atualizações.
    - Instalação da extensão Chrome em **1 clique com failover automático** (e prompt guiado de backup pela própria IA).
@@ -42,7 +42,10 @@ Se preferir baixar manualmente na aba [Releases](https://github.com/eduardocarez
    - Protocolo aberto + prompt pronto para a própria IA criar bridges customizados para qualquer outro harness.
 5. **Protocolo de Gravação Compactada de Revisão via FFmpeg (`docs/RECORDING-PROTOCOL.md`):**
    - Grava somente durante atividade real (`libx264 -crf 32`, `<= 960px`, ~0,5–1,5 MB/min) com linha do tempo clicável no painel e retenção automática (500 MB / 14 dias).
-6. **Segurança Local P0:**
+6. **Paridade 100% com `antigravity-in-chrome` (usar e debugar o Chrome):**
+   - As **24 tools MCP `chrome_*`** com os mesmos nomes e parâmetros (`chrome_list_tabs`, `chrome_new_tab`, `chrome_read_page`, `chrome_click`, `chrome_type`, `chrome_press_key`, `chrome_scroll`, `chrome_screenshot`, `chrome_get_console_logs`, `chrome_get_network_requests`, `chrome_list_media`, `chrome_download_media` e demais), mantendo os aliases `chrome_diagnostics` e `chrome_media`.
+   - Endpoints HTTP de debug protegidos pelo escudo anti-CSRF: `POST /api/rpc` (`{ "action": "list_tabs", "params": {} }`), `GET /api/tabs`, `GET /api/actions`, `GET /api/media`, `POST /api/media/download` e WebSocket `/ws/sidepanel`.
+7. **Segurança Local P0:**
    - Escudo anti-CSWSH/CSRF (`Sec-Fetch-Site` + `Origin` + token local obrigatório em `/api/*`, `/ws/*`, `/ws/pip` e `/mcp`, incluindo proteção anti-CSRF no restart).
    - Hard Denylist imutável bloqueando Terminais, PowerShell, Registro e cofres de senha + 22 bancos/carteiras BR pré-bloqueados no Chrome + `allowJsEval: false` + WhatsApp em modo leitura por padrão (`allowSend: false`).
 
@@ -64,5 +67,5 @@ pnpm start -- --open
 
 ## Empacotamento (`.dmg` macOS & `.exe` Windows)
 
-- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.1.1-arm64.dmg`
-- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.1.1-x64-setup.exe` + `Jarvis-1.1.1-win64-portable.zip`
+- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.1.2-arm64.dmg`
+- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.1.2-x64-setup.exe` + `Jarvis-1.1.2-win64-portable.zip`

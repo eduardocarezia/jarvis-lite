@@ -472,7 +472,7 @@ export class DesktopControlService {
       workspaceDir,
       note:
         appClass === "web_chrome"
-          ? "Para sites onde você já está logado, prefira as tools chrome_* (Extensão MV3 em janela dedicada)."
+          ? "Para sites onde você já está logado, prefira as tools chrome_* (Extensão MV3 em grupo de guias em segundo plano)."
           : "Aplicativo iniciado em segundo plano sem roubar foco.",
     };
   }
@@ -1049,11 +1049,35 @@ export class DesktopControlService {
       }
     }
     this.isOperating = false;
-    this.activeStepLabel = "Parado pelo usuário";
+    this.activeStepLabel = "Pausado · clique em Iniciar para retomar";
     await this.rpc("panic_abort", {}, 2000).catch(() => {});
     setTimeout(() => {
       void this.rpc("panic_clear", {}, 2000).catch(() => {});
     }, 800);
+    this.notifyStatus();
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.permissions.getConfig().allowDesktopControl !== enabled) {
+      this.permissions.updateConfig({ allowDesktopControl: enabled });
+    }
+    this.notifyStatus();
+  }
+
+  resume(): void {
+    this.isOperating = false;
+    this.activeStepLabel = "Pronto · aguardando ação da IA";
+    void this.rpc("panic_clear", {}, 2000).catch(() => {});
+    this.notifyStatus();
+  }
+
+  syncPausedState(): void {
+    const paused = this.permissions.getConfig().paused;
+    if (paused) {
+      this.activeStepLabel = "Pausado · clique em Iniciar para retomar";
+    } else if (this.activeStepLabel.toLowerCase().includes("pausado") || this.activeStepLabel.toLowerCase().includes("parado")) {
+      this.activeStepLabel = "Pronto · aguardando ação da IA";
+    }
     this.notifyStatus();
   }
 
@@ -1080,21 +1104,29 @@ export class DesktopControlService {
     }
   }
 
-  private sendPipStatus(ws: WebSocket): void {
-    if (ws.readyState !== 1) return;
+  private buildPipStatusEvent(): PipStreamEvent {
     const snap = this.getStatusSnapshot();
-    const ev: PipStreamEvent = {
+    const paused = this.permissions.getConfig().paused;
+    const isActive = !paused && snap.active;
+    return {
       type: "pip_status",
-      active: snap.active,
-      paused: this.permissions.getConfig().paused,
+      active: isActive,
+      paused,
+      state: paused ? "paused" : isActive ? "active" : "idle",
       source: "desktop",
       appName: snap.activeAppName,
       windowTitle: snap.activeWindowTitle,
-      stepLabel: snap.activeStepLabel || "Pronto",
+      stepLabel: paused
+        ? "Pausado · clique em Iniciar para retomar"
+        : snap.activeStepLabel || "Pronto · aguardando ação da IA",
       pendingApproval: snap.pendingApproval,
       activeLeases: snap.activeLeases,
     };
-    ws.send(JSON.stringify(ev));
+  }
+
+  private sendPipStatus(ws: WebSocket): void {
+    if (ws.readyState !== 1) return;
+    ws.send(JSON.stringify(this.buildPipStatusEvent()));
   }
 
   private ensurePipLoop(): void {
@@ -1210,16 +1242,6 @@ export class DesktopControlService {
   private notifyStatus(): void {
     const snap = this.getStatusSnapshot();
     this.onStatusChange?.(snap);
-    this.broadcastPipEvent({
-      type: "pip_status",
-      active: snap.active,
-      paused: this.permissions.getConfig().paused,
-      source: "desktop",
-      appName: snap.activeAppName,
-      windowTitle: snap.activeWindowTitle,
-      stepLabel: snap.activeStepLabel || "Pronto",
-      pendingApproval: snap.pendingApproval,
-      activeLeases: snap.activeLeases,
-    });
+    this.broadcastPipEvent(this.buildPipStatusEvent());
   }
 }

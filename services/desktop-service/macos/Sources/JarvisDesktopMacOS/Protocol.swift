@@ -3,7 +3,7 @@
 
 import Foundation
 
-public let DESKTOP_HELPER_VERSION = "1.1.1"
+public let DESKTOP_HELPER_VERSION = "1.1.2"
 
 /// Hard denylist enforced directly inside the native binary (defense-in-depth, GAP-02).
 public let HARD_DENIED_BUNDLE_IDS: Set<String> = [

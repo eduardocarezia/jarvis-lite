@@ -50,7 +50,7 @@ type WhatsMeowClient struct {
 }
 
 func configureDeviceProps() {
-	wmstore.DeviceProps.Os = proto.String("Jarvis Lite")
+	wmstore.DeviceProps.Os = proto.String("Jarvis")
 	wmstore.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
 	wmstore.DeviceProps.RequireFullSync = proto.Bool(true)
 	if wmstore.DeviceProps.HistorySyncConfig == nil {

@@ -11,6 +11,7 @@ import {
   JARVIS_PRODUCT_NAME,
   JARVIS_VERSION,
   type BridgeHealthResponse,
+  type ChromeActionName,
   type LiteStatusSnapshot,
   type McpClientId,
   type PermissionConfig,
@@ -20,7 +21,7 @@ import type { ChromeHubService } from "../services/chrome-hub.service.js";
 import type { DesktopControlService } from "../services/desktop-control.service.js";
 import type { HarnessBridgeService } from "../services/harness-bridge.service.js";
 import type { McpInstallerService } from "../services/mcp-installer.service.js";
-import { MediaDownloadService } from "../services/media-download.service.js";
+import { MediaDownloadService, type DownloadMediaOptions } from "../services/media-download.service.js";
 import { createJarvisLiteMcpServer } from "../services/mcp-tools.service.js";
 import type { PermissionService } from "../services/permission.service.js";
 import type { SessionRecorderService } from "../services/recording.service.js";
@@ -41,6 +42,37 @@ export interface LiteServerOptions {
   panelDir?: string;
   onPanicAll?: () => Promise<void>;
 }
+
+const VALID_CHROME_ACTIONS = new Set<ChromeActionName>([
+  "list_tabs",
+  "get_active_tab",
+  "new_tab",
+  "close_tab",
+  "switch_tab",
+  "navigate",
+  "go_back",
+  "go_forward",
+  "reload",
+  "read_page",
+  "click",
+  "type",
+  "press_key",
+  "hover",
+  "scroll",
+  "select_option",
+  "upload_file",
+  "wait_for",
+  "screenshot",
+  "evaluate_js",
+  "get_console_logs",
+  "get_network_requests",
+  "list_media",
+  "download_media",
+  "set_agent_active",
+  "ensure_jarvis_group",
+  "ensure_jarvis_window",
+  "close_managed_tabs",
+]);
 
 const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -260,7 +292,7 @@ export function createLiteServer(opts: LiteServerOptions): {
     }
 
     try {
-      // ---- Unified Streamable HTTP MCP Endpoint (26 tools: PC + WhatsApp + Chrome) ----
+      // ---- Unified Streamable HTTP MCP Endpoint (36 tools: PC + WhatsApp + 24 antigravity-chrome + 2 aliases) ----
       if (pathname === "/mcp" || pathname === "/mcp/") {
         if (req.method === "POST") {
           const body = await readJsonBody<Record<string, unknown>>(req);
@@ -291,6 +323,7 @@ export function createLiteServer(opts: LiteServerOptions): {
           return;
         }
         if (req.method === "DELETE") {
+          void hub.closeManagedHeadlessTabs({ reason: "mcp_session_closed", force: false }).catch(() => {});
           res.writeHead(204);
           res.end();
           return;
@@ -315,12 +348,23 @@ export function createLiteServer(opts: LiteServerOptions): {
       }
 
       if (pathname === "/api/panic" && req.method === "POST") {
+        const updated = permissions.setPaused(true);
         await desktop.panicAll();
         harness.cancelAll();
-        const updated = permissions.setPaused(true);
+        await hub.closeManagedHeadlessTabs({ reason: "panic", force: true }).catch(() => {});
         hub.broadcastPermissions(updated);
+        desktop.syncPausedState();
         await onPanicAll?.();
         sendJson(res, 200, { ok: true, paused: true });
+        return;
+      }
+
+      if (pathname === "/api/resume" && req.method === "POST") {
+        const updated = permissions.updateConfig({ paused: false, allowDesktopControl: true });
+        desktop.setEnabled(true);
+        desktop.resume();
+        hub.broadcastPermissions(updated);
+        sendJson(res, 200, { ok: true, paused: false, config: updated });
         return;
       }
 
@@ -475,14 +519,93 @@ export function createLiteServer(opts: LiteServerOptions): {
         return;
       }
 
-      // ---- Chrome Control & Permissions ----
+      // ---- Chrome Control, Debug & Permissions (100% parity with antigravity-in-chrome) ----
       if (pathname === "/api/tabs" && req.method === "GET") {
         if (hub.isExtensionConnected()) {
-          const tabs = await hub.invokeChrome("list_tabs", {}, { silent: true });
-          sendJson(res, 200, { tabs });
-        } else {
-          sendJson(res, 200, { tabs: [] });
+          try {
+            const tabs = await hub.invokeChrome("list_tabs", {}, { silent: true });
+            sendJson(res, 200, { tabs });
+            return;
+          } catch {
+            sendJson(res, 200, { tabs: hub.getCachedTabs() });
+            return;
+          }
         }
+        sendJson(res, 200, { tabs: hub.getCachedTabs() });
+        return;
+      }
+
+      if (pathname === "/api/actions" && req.method === "GET") {
+        sendJson(res, 200, { actions: hub.getActionLogs() });
+        return;
+      }
+
+      if (pathname === "/api/media" && req.method === "GET") {
+        if (!hub.isExtensionConnected()) {
+          sendJson(res, 200, { items: [], drmDetectedOnPage: false });
+          return;
+        }
+        const tabIdParam = url.searchParams.get("tabId");
+        const parsedTabId = tabIdParam !== null && tabIdParam.trim() !== "" ? Number(tabIdParam) : undefined;
+        if (parsedTabId !== undefined && (!Number.isInteger(parsedTabId) || parsedTabId < 0)) {
+          sendJson(res, 400, { ok: false, error: "Parâmetro 'tabId' inválido." });
+          return;
+        }
+        const data = await hub.invokeChrome("list_media", parsedTabId !== undefined ? { tabId: parsedTabId } : {}, {
+          silent: true,
+        });
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (pathname === "/api/media/download" && req.method === "POST") {
+        const body = await readJsonBody<DownloadMediaOptions>(req);
+        if (!body.url || typeof body.url !== "string") {
+          sendJson(res, 400, { ok: false, error: "Campo 'url' é obrigatório." });
+          return;
+        }
+        const result = await mediaService.download(body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/rpc" && req.method === "POST") {
+        const body = await readJsonBody<{
+          action?: ChromeActionName;
+          params?: Record<string, unknown>;
+          timeoutMs?: number;
+          silent?: boolean;
+        }>(req);
+        if (!body.action || typeof body.action !== "string" || !VALID_CHROME_ACTIONS.has(body.action)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: `Campo 'action' inválido ou ausente: ${String(body.action ?? "")}`,
+          });
+          return;
+        }
+        const rpcParams = body.params && typeof body.params === "object" ? body.params : {};
+        if (body.action === "upload_file") {
+          const files = Array.isArray(rpcParams.files) ? rpcParams.files.map(String) : [];
+          if (files.length > 0) {
+            const check = security.checkUploadPaths(files);
+            if (!check.allowed) {
+              security.audit({
+                category: "chrome",
+                action: "upload_file",
+                allowed: false,
+                reason: check.reason,
+                meta: { files, via: "http_rpc" },
+              });
+              sendJson(res, 403, { ok: false, error: check.reason || "Upload bloqueado por segurança." });
+              return;
+            }
+          }
+        }
+        const result = await hub.invokeChrome(body.action, rpcParams, {
+          timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+          silent: typeof body.silent === "boolean" ? body.silent : undefined,
+        });
+        sendJson(res, 200, { ok: true, result });
         return;
       }
 
@@ -495,6 +618,7 @@ export function createLiteServer(opts: LiteServerOptions): {
         const patch = await readJsonBody<Partial<PermissionConfig>>(req);
         const updated = permissions.updateConfig(patch);
         hub.broadcastPermissions(updated);
+        desktop.syncPausedState();
         sendJson(res, 200, updated);
         return;
       }
@@ -504,6 +628,11 @@ export function createLiteServer(opts: LiteServerOptions): {
         const nextPaused = typeof body.paused === "boolean" ? body.paused : !permissions.getConfig().paused;
         const updated = permissions.setPaused(nextPaused);
         hub.broadcastPermissions(updated);
+        if (updated.paused) {
+          desktop.syncPausedState();
+        } else {
+          desktop.resume();
+        }
         sendJson(res, 200, updated);
         return;
       }
@@ -766,6 +895,7 @@ export function createLiteServer(opts: LiteServerOptions): {
       }),
     stop: async () => {
       clearInterval(pingInterval);
+      hub.dispose();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));

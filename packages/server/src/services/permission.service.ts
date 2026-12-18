@@ -162,8 +162,13 @@ export class PermissionService {
   }
 
   checkAction(action: ChromeActionName, targetUrl?: string): { allowed: boolean; reason?: string } {
-    const readOnlyMeta: ChromeActionName[] = ["list_tabs", "get_active_tab", "set_agent_active"];
-    if (this.config.paused && !readOnlyMeta.includes(action)) {
+    const alwaysAllowedMeta: ChromeActionName[] = [
+      "list_tabs",
+      "get_active_tab",
+      "set_agent_active",
+      "close_managed_tabs",
+    ];
+    if (this.config.paused && !alwaysAllowedMeta.includes(action)) {
       return {
         allowed: false,
         reason: "Controle do navegador está pausado pelo usuário no Jarvis.",

@@ -141,6 +141,7 @@ async function main() {
     recorder,
     callbacks: {
       onStarted: (run) => {
+        hub.onHarnessRunStarted();
         hub.broadcastPanelEvent({ type: "harness_updated", bridges: harness.listBridges(), runs: harness.listRuns() });
         hub.sendToExtension({ type: "harness_started", run });
       },
@@ -151,14 +152,21 @@ async function main() {
       onDone: (run) => {
         hub.broadcastPanelEvent({ type: "harness_updated", bridges: harness.listBridges(), runs: harness.listRuns() });
         hub.sendToExtension({ type: "harness_done", run });
+        void hub.onHarnessRunFinished();
       },
     },
   });
 
   hub.setHooks({
+    hasActiveHarnessRuns: () => harness.hasActiveRuns(),
+    onPausedChanged: (paused) => {
+      if (paused) desktop.syncPausedState();
+      else desktop.resume();
+    },
     onPanicAll: () => {
       void desktop.panicAll();
       harness.cancelAll();
+      void hub.closeManagedHeadlessTabs({ reason: "panic", force: true }).catch(() => {});
     },
     onSidebarRunHarness: (input) => harness.startRun(input),
     onSidebarCancelHarness: (runId) => {
@@ -166,12 +174,33 @@ async function main() {
     },
     onSidebarListBridges: () => ({ bridges: harness.listBridges(), runs: harness.listRuns() }),
     onChromeFrameForPip: (frame) => {
+      const ts = frame.ts ?? Date.now();
       desktop.broadcastPipEvent({
         type: "pip_frame",
         source: "chrome",
-        ...frame,
-        ts: Date.now(),
+        appName: frame.appName,
+        windowTitle: frame.windowTitle,
+        width: frame.width,
+        height: frame.height,
+        mimeType: frame.mimeType,
+        dataBase64: frame.dataBase64,
+        stepLabel: frame.stepLabel,
+        cursorXNorm: frame.cursorXNorm,
+        cursorYNorm: frame.cursorYNorm,
+        click: frame.click,
+        tabId: frame.tabId,
+        ts,
       });
+      if (typeof frame.cursorXNorm === "number" && typeof frame.cursorYNorm === "number") {
+        desktop.broadcastPipEvent({
+          type: "pip_cursor",
+          xNorm: frame.cursorXNorm,
+          yNorm: frame.cursorYNorm,
+          state: frame.cursorState ?? (frame.click ? "click" : "moving"),
+          label: frame.stepLabel || "Jarvis",
+          ts,
+        });
+      }
     },
   });
 
@@ -246,6 +275,7 @@ async function main() {
     shuttingDown = true;
     console.log("\nEncerrando Jarvis...");
     harness.cancelAll();
+    await hub.closeManagedHeadlessTabs({ reason: "shutdown", force: true }).catch(() => {});
     await recorder.stop();
     await desktop.stop();
     await whatsapp.stop();

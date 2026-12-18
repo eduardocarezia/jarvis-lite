@@ -165,7 +165,7 @@ func run(args []string) error {
 func runMCPStdio(args []string) error {
 	defaultURL := envOrDefault("JARVIS_LITE_MCP_URL", types.DefaultBridgeURL)
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
-	url := fs.String("url", defaultURL, "Jarvis Lite Streamable HTTP MCP URL")
+	url := fs.String("url", defaultURL, "Jarvis Streamable HTTP MCP URL")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

@@ -67,6 +67,19 @@ export class CdpDebuggerManager {
     }
   }
 
+  async detach(tabId: number): Promise<void> {
+    const state = this.states.get(tabId);
+    this.states.delete(tabId);
+    if (state) {
+      state.attached = false;
+    }
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {
+      // Ignore if debugger was not attached or tab already closed
+    }
+  }
+
   async sendCommand<T = Record<string, unknown>>(
     tabId: number,
     method: string,
@@ -99,12 +112,52 @@ export class CdpDebuggerManager {
     tabId: number,
     format: "jpeg" | "png" = "jpeg",
     quality = 75,
+    options: { fromSurface?: boolean; captureBeyondViewport?: boolean; timeoutMs?: number } = {},
   ): Promise<string> {
-    const res = await this.sendCommand<{ data: string }>(tabId, "Page.captureScreenshot", {
+    const timeoutMs = options.timeoutMs ?? 12_000;
+    const withTimeout = <T>(promise: Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Timeout ao capturar screenshot via CDP (${timeoutMs}ms) na aba ${tabId}.`));
+        }, timeoutMs);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        );
+      });
+
+    const primaryParams: Record<string, unknown> = {
       format,
       ...(format === "jpeg" ? { quality } : {}),
-    });
-    return res.data;
+      fromSurface: options.fromSurface !== false,
+      ...(options.captureBeyondViewport ? { captureBeyondViewport: true } : {}),
+    };
+
+    try {
+      const res = await withTimeout(
+        this.sendCommand<{ data: string }>(tabId, "Page.captureScreenshot", primaryParams),
+      );
+      return res.data;
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.message.includes("Timeout");
+      if (!isTimeout && (options.fromSurface !== false || options.captureBeyondViewport)) {
+        const fallbackParams: Record<string, unknown> = {
+          format,
+          ...(format === "jpeg" ? { quality } : {}),
+        };
+        const res = await withTimeout(
+          this.sendCommand<{ data: string }>(tabId, "Page.captureScreenshot", fallbackParams),
+        );
+        return res.data;
+      }
+      throw err;
+    }
   }
 
   async dispatchClick(tabId: number, x: number, y: number, doubleClick = false): Promise<void> {
@@ -132,38 +185,75 @@ export class CdpDebuggerManager {
     }
   }
 
-  async dispatchKey(tabId: number, key: string): Promise<void> {
+  async dispatchKey(
+    tabId: number,
+    key: string,
+    modifiers?: { alt?: boolean; ctrl?: boolean; meta?: boolean; shift?: boolean },
+  ): Promise<void> {
     const specialMap: Record<string, { code: string; keyCode: number; text?: string }> = {
       Enter: { code: "Enter", keyCode: 13, text: "\r" },
       Tab: { code: "Tab", keyCode: 9 },
       Escape: { code: "Escape", keyCode: 27 },
       Backspace: { code: "Backspace", keyCode: 8 },
+      Delete: { code: "Delete", keyCode: 46 },
       ArrowDown: { code: "ArrowDown", keyCode: 40 },
       ArrowUp: { code: "ArrowUp", keyCode: 38 },
       ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
       ArrowRight: { code: "ArrowRight", keyCode: 39 },
+      Home: { code: "Home", keyCode: 36 },
+      End: { code: "End", keyCode: 35 },
+      PageUp: { code: "PageUp", keyCode: 33 },
+      PageDown: { code: "PageDown", keyCode: 34 },
       Space: { code: "Space", keyCode: 32, text: " " },
+      " ": { code: "Space", keyCode: 32, text: " " },
     };
 
+    // CDP Input.dispatchKeyEvent modifiers bitmask: Alt=1, Ctrl=2, Meta=4, Shift=8
+    const modifierBits =
+      (modifiers?.alt ? 1 : 0) |
+      (modifiers?.ctrl ? 2 : 0) |
+      (modifiers?.meta ? 4 : 0) |
+      (modifiers?.shift ? 8 : 0);
+
     const meta = specialMap[key];
+    const resolvedKey = key === "Space" ? " " : key;
+    const isSingleChar = resolvedKey.length === 1;
+    const defaultCode = isSingleChar
+      ? /^[a-zA-Z]$/.test(resolvedKey)
+        ? `Key${resolvedKey.toUpperCase()}`
+        : /^[0-9]$/.test(resolvedKey)
+          ? `Digit${resolvedKey}`
+          : resolvedKey
+      : resolvedKey;
+    const defaultKeyCode = isSingleChar ? resolvedKey.toUpperCase().charCodeAt(0) : 0;
+    const code = meta?.code ?? defaultCode;
+    const keyCode = meta?.keyCode ?? defaultKeyCode;
+    const hasCommandMod = Boolean(modifiers?.ctrl || modifiers?.meta || modifiers?.alt);
+    const charText = meta?.text ?? (!hasCommandMod && isSingleChar ? resolvedKey : undefined);
+
     await this.sendCommand(tabId, "Input.dispatchKeyEvent", {
       type: "rawKeyDown",
-      key: key === "Space" ? " " : key,
-      code: meta?.code ?? key,
-      windowsVirtualKeyCode: meta?.keyCode ?? key.charCodeAt(0),
-      ...(meta?.text ? { text: meta.text } : {}),
+      key: resolvedKey,
+      code,
+      windowsVirtualKeyCode: keyCode,
+      nativeVirtualKeyCode: keyCode,
+      ...(modifierBits ? { modifiers: modifierBits } : {}),
+      ...(charText ? { text: charText } : {}),
     });
-    if (meta?.text) {
+    if (charText && !hasCommandMod) {
       await this.sendCommand(tabId, "Input.dispatchKeyEvent", {
         type: "char",
-        text: meta.text,
+        text: charText,
+        ...(modifierBits ? { modifiers: modifierBits } : {}),
       });
     }
     await this.sendCommand(tabId, "Input.dispatchKeyEvent", {
       type: "keyUp",
-      key: key === "Space" ? " " : key,
-      code: meta?.code ?? key,
-      windowsVirtualKeyCode: meta?.keyCode ?? key.charCodeAt(0),
+      key: resolvedKey,
+      code,
+      windowsVirtualKeyCode: keyCode,
+      nativeVirtualKeyCode: keyCode,
+      ...(modifierBits ? { modifiers: modifierBits } : {}),
     });
   }
 

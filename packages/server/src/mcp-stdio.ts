@@ -29,12 +29,15 @@ function readGatewayToken(): string {
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const inflight = new Set<Promise<void>>();
+let sawRequest = false;
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
+  sawRequest = true;
 
-  void (async () => {
+  const task = (async () => {
     let parsedId: unknown = undefined;
     try {
       const obj = JSON.parse(trimmed) as { id?: unknown };
@@ -97,6 +100,28 @@ rl.on("line", (line) => {
           })}\n`,
         );
       }
+    }
+  })();
+
+  inflight.add(task);
+  void task.finally(() => inflight.delete(task));
+});
+
+rl.on("close", () => {
+  if (!sawRequest) return;
+  void (async () => {
+    await Promise.allSettled(Array.from(inflight));
+    try {
+      const token = readGatewayToken();
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 1500);
+      timer.unref?.();
+      await fetch(endpoint, { method: "DELETE", headers, signal: ac.signal });
+      clearTimeout(timer);
+    } catch {
+      // Best effort session cleanup notification
     }
   })();
 });
