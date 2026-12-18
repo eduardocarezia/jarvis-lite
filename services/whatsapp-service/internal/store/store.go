@@ -101,14 +101,25 @@ func buildDSN(dbPath string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	u := &url.URL{Scheme: "file", Path: absPath}
+	return formatSQLiteFileURI(absPath), true, nil
+}
+
+// formatSQLiteFileURI encodes Unix and Windows paths into RFC-8089 / SQLite URI form:
+// Unix:    /Users/a/whatsapp.db  -> file:///Users/a/whatsapp.db?_pragma=...
+// Windows: C:\Users\a\whatsapp.db -> file:///C:/Users/a/whatsapp.db?_pragma=...
+func formatSQLiteFileURI(absPath string) string {
+	slashed := strings.ReplaceAll(filepath.ToSlash(absPath), "\\", "/")
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	u := &url.URL{Scheme: "file", Path: slashed}
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(NORMAL)")
 	u.RawQuery = q.Encode()
-	return u.String(), true, nil
+	return u.String()
 }
 
 func (s *Store) DB() *sql.DB  { return s.db }

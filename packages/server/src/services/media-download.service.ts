@@ -24,7 +24,13 @@ function findFfmpeg(): string | null {
     if (fs.existsSync(bin)) return bin;
   }
   try {
-    const resolved = execFileSync("which", ["ffmpeg"], { encoding: "utf8" }).trim();
+    const cmd = process.platform === "win32" ? "where" : "which";
+    const resolved = execFileSync(cmd, ["ffmpeg"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split(/\r?\n/)[0]
+      ?.trim();
     if (resolved) return resolved;
   } catch {
     // not found
