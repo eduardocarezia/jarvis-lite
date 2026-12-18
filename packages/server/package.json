@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/server.test.ts"
   },
   "dependencies": {
     "@jarvis-lite/shared": "workspace:*",

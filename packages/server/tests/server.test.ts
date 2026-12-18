@@ -164,6 +164,6 @@ test("Jarvis Lite unified MCP exposes all 30 tools (24 Chrome + 6 WhatsApp) and 
   } finally {
     await whatsapp.stop();
     await srv.stop();
-    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
   }
 });
