@@ -213,9 +213,11 @@ fn resolve_runtime_paths(app: &tauri::AppHandle) -> Option<RuntimeBundle> {
     for rt in rt_candidates {
         let server_mjs = rt.join("server.mjs");
         if server_mjs.exists() {
-            // Prefer Mach-O binaries inside Contents/MacOS (exe_dir) for clean Apple notarization (GAP-09)
+            // Prefer Mach-O binaries inside Contents/MacOS (exe_dir) for clean Apple notarization (GAP-09),
+            // and runtime/jarvis-node.exe on Windows NSIS + portable builds.
             let node_bin = [
                 exe_dir.join(format!("jarvis-node{exe_ext}")),
+                rt.join(format!("jarvis-node{exe_ext}")),
                 exe_dir.join(format!("jarvis-lite-node{exe_ext}")),
                 rt.join(format!("jarvis-lite-node{exe_ext}")),
             ]

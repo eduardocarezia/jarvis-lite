@@ -234,11 +234,14 @@ test("Jarvis v1.1 enforces P0 security (CSWSH/CSRF/Denylist/Upload Sandbox), exp
     );
     fs.writeFileSync(customUnix, "#!/usr/bin/env bash\necho \"HARNESS_OK:$(cat \"$JARVIS_PROMPT_FILE\")\"\n", "utf8");
     if (process.platform !== "win32") fs.chmodSync(customUnix, 0o755);
-    fs.writeFileSync(customWin, "$p = Get-Content -Raw $env:JARVIS_PROMPT_FILE\nWrite-Output \"HARNESS_OK:$p\"\n", "utf8");
+    fs.writeFileSync(customWin, "$p = Get-Content -Raw -Encoding UTF8 $env:JARVIS_PROMPT_FILE\nWrite-Output \"HARNESS_OK:$p\"\n", "utf8");
 
     const run = harness.startRun({ bridgeId: "echo-test", prompt: "Analise esta pagina" });
-    await new Promise((r) => setTimeout(r, 400));
-    const finished = harness.listRuns().find((r) => r.runId === run.runId);
+    let finished = harness.listRuns().find((r) => r.runId === run.runId);
+    for (let i = 0; i < 80 && finished?.status === "running"; i += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      finished = harness.listRuns().find((r) => r.runId === run.runId);
+    }
     assert.equal(finished?.status, "done");
     assert.match(finished?.output ?? "", /HARNESS_OK:Analise esta pagina/);
 

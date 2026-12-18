@@ -25,11 +25,7 @@ export interface JarvisPaths {
   desktopIpcEndpoint: string;
 }
 
-export function resolveDefaultJarvisHome(): string {
-  const explicit = process.env.JARVIS_HOME || process.env.JARVIS_LITE_HOME;
-  if (explicit && explicit.trim()) {
-    return path.resolve(explicit.trim());
-  }
+export function resolveCanonicalOsJarvisHome(): string {
   const h = os.homedir();
   if (process.platform === "darwin") {
     return path.join(h, "Library", "Application Support", "Jarvis");
@@ -39,6 +35,14 @@ export function resolveDefaultJarvisHome(): string {
     return path.join(localAppData, "Jarvis");
   }
   return path.join(process.env.XDG_DATA_HOME || path.join(h, ".local", "share"), "jarvis");
+}
+
+export function resolveDefaultJarvisHome(): string {
+  const explicit = process.env.JARVIS_HOME || process.env.JARVIS_LITE_HOME;
+  if (explicit && explicit.trim()) {
+    return path.resolve(explicit.trim());
+  }
+  return resolveCanonicalOsJarvisHome();
 }
 
 /**
@@ -52,7 +56,8 @@ export function resolveVisibleExtensionDir(homeDir: string): string {
   if (explicit && explicit.trim()) {
     return path.resolve(explicit.trim());
   }
-  if (process.env.JARVIS_LITE_HOME || process.env.JARVIS_HOME) {
+  const isCanonicalHome = path.resolve(homeDir) === path.resolve(resolveCanonicalOsJarvisHome());
+  if (!isCanonicalHome) {
     // Isolated test or custom homeDir: keep extension inside homeDir
     return path.join(homeDir, "Extensao-Chrome");
   }
@@ -67,7 +72,8 @@ export function resolveVisibleExtensionDir(homeDir: string): string {
  * into the canonical OS data directory when upgrading from v1.0.0 -> v1.1.0.
  */
 export function migrateLegacyHomeIfNeeded(targetHomeDir: string): void {
-  if (process.env.JARVIS_LITE_HOME || process.env.JARVIS_HOME) return;
+  const isCanonicalHome = path.resolve(targetHomeDir) === path.resolve(resolveCanonicalOsJarvisHome());
+  if (!isCanonicalHome) return;
   const legacyDir = path.join(os.homedir(), ".jarvis-lite");
   if (path.resolve(legacyDir) === path.resolve(targetHomeDir)) return;
   if (!fs.existsSync(legacyDir)) return;

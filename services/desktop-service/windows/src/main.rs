@@ -86,7 +86,7 @@ fn serve_named_pipe(pipe_name: &str, token: Option<String>) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, RawHandle};
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
@@ -125,8 +125,10 @@ fn serve_named_pipe(pipe_name: &str, token: Option<String>) -> io::Result<()> {
         }
 
         let tok = token.clone();
+        let raw_handle = handle.0 as isize;
         std::thread::spawn(move || {
-            let file = unsafe { std::fs::File::from_raw_handle(handle.0 as RawHandle) };
+            let pipe_handle = HANDLE(raw_handle as *mut core::ffi::c_void);
+            let file = unsafe { std::fs::File::from_raw_handle(raw_handle as RawHandle) };
             let mut reader = io::BufReader::new(&file);
             let mut writer = &file;
             let mut line = String::new();
@@ -149,8 +151,9 @@ fn serve_named_pipe(pipe_name: &str, token: Option<String>) -> io::Result<()> {
                 line.clear();
             }
             unsafe {
-                let _ = DisconnectNamedPipe(handle);
+                let _ = DisconnectNamedPipe(pipe_handle);
             }
+            drop(file);
         });
     }
 }
