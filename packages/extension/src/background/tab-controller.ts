@@ -49,6 +49,7 @@ export class TabController {
   private pendingOverlayOps = new Map<number, Promise<void>>();
   private tabOverlaySeq = new Map<number, number>();
   private agentGroupId: number | null = null;
+  private jarvisWindowId: number | null = null;
 
   constructor(
     private readonly cdp: CdpDebuggerManager,
@@ -76,6 +77,33 @@ export class TabController {
     chrome.tabs.onRemoved.addListener((tabId) => {
       this.cleanupTabState(tabId);
     });
+
+    chrome.windows.onRemoved.addListener((winId) => {
+      if (this.jarvisWindowId === winId) {
+        this.jarvisWindowId = null;
+      }
+    });
+  }
+
+  private async ensureJarvisWindow(initialUrl?: string): Promise<{ windowId: number; firstTab?: chrome.tabs.Tab }> {
+    if (this.jarvisWindowId !== null) {
+      try {
+        await chrome.windows.get(this.jarvisWindowId);
+        return { windowId: this.jarvisWindowId };
+      } catch {
+        this.jarvisWindowId = null;
+      }
+    }
+    const createdWin = await chrome.windows.create({
+      url: initialUrl || "about:blank",
+      focused: false,
+      type: "normal",
+    });
+    if (createdWin?.id) {
+      this.jarvisWindowId = createdWin.id;
+      return { windowId: createdWin.id, firstTab: createdWin.tabs?.[0] };
+    }
+    throw new Error("Não foi possível criar janela dedicada em segundo plano do Jarvis.");
   }
 
   private cleanupTabState(tabId: number): void {
@@ -118,8 +146,29 @@ export class TabController {
         return toTabInfo(tab);
       }
 
+      case "ensure_jarvis_window": {
+        const url = typeof params.url === "string" ? params.url : undefined;
+        const { windowId, firstTab } = await this.ensureJarvisWindow(url);
+        return { windowId, tab: firstTab ? toTabInfo(firstTab) : undefined };
+      }
+
       case "new_tab": {
         const url = typeof params.url === "string" ? params.url : undefined;
+        const inJarvisWindow = params.inJarvisWindow === true;
+        if (inJarvisWindow) {
+          const { windowId, firstTab } = await this.ensureJarvisWindow(url);
+          if (firstTab && firstTab.id !== undefined) {
+            if (url) await waitForTabLoad(firstTab.id, 12_000);
+            const refreshed = await chrome.tabs.get(firstTab.id);
+            return { ...toTabInfo(refreshed), managedByJarvis: true };
+          }
+          const created = await chrome.tabs.create({ windowId, url, active: true });
+          if (url && typeof created.id === "number") {
+            await waitForTabLoad(created.id, 12_000);
+            return { ...toTabInfo(await chrome.tabs.get(created.id)), managedByJarvis: true };
+          }
+          return { ...toTabInfo(created), managedByJarvis: true };
+        }
         // Default to background tab (active: false) so user's current tab focus is never stolen
         const active = params.active === true;
         const created = await chrome.tabs.create({ url, active });

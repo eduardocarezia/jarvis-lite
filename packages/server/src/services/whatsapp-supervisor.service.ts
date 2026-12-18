@@ -325,7 +325,7 @@ export class WhatsAppSupervisorService {
           ? err instanceof Error
             ? err.message
             : String(err)
-          : "Binário jarvis-lite-whatsapp não encontrado. Rode pnpm run build:whatsapp.",
+          : "Serviço local de WhatsApp não está disponível nesta instalação. Reinstale o aplicativo Jarvis.",
       };
       return this.getCachedSnapshot();
     }

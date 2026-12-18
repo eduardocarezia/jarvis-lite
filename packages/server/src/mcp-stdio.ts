@@ -2,37 +2,30 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-// Lightweight Node.js stdio <-> Streamable HTTP MCP bridge fallback.
-// For zero-Node setups (e.g. Jarvis Lite.dmg), the static Go binary `jarvis-lite-whatsapp mcp-stdio`
-// provides the exact same bridge with ~5ms cold start.
+// Lightweight Node.js stdio <-> Streamable HTTP MCP bridge fallback with
+// Bearer token auth and incremental line-by-line SSE streaming.
 
+import fs from "node:fs";
 import readline from "node:readline";
 import { DEFAULT_BRIDGE_HOST, DEFAULT_BRIDGE_PORT } from "@jarvis-lite/shared";
+import { buildJarvisPaths } from "./services/paths.js";
 
 const endpoint =
+  process.env.JARVIS_MCP_URL ||
   process.env.JARVIS_LITE_MCP_URL ||
-  `http://${DEFAULT_BRIDGE_HOST}:${process.env.JARVIS_LITE_PORT || DEFAULT_BRIDGE_PORT}/mcp`;
+  `http://${DEFAULT_BRIDGE_HOST}:${process.env.JARVIS_PORT || process.env.JARVIS_LITE_PORT || DEFAULT_BRIDGE_PORT}/mcp`;
 
-function parseSseData(raw: string): string[] {
-  const out: string[] = [];
-  let buf: string[] = [];
-  const flush = () => {
-    if (!buf.length) return;
-    const joined = buf.join("\n").trim();
-    if (joined) out.push(joined);
-    buf = [];
-  };
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) {
-      flush();
-      continue;
+function readGatewayToken(): string {
+  if (process.env.JARVIS_GATEWAY_TOKEN?.trim()) return process.env.JARVIS_GATEWAY_TOKEN.trim();
+  const paths = buildJarvisPaths();
+  try {
+    if (fs.existsSync(paths.gatewayTokenPath)) {
+      return fs.readFileSync(paths.gatewayTokenPath, "utf8").trim();
     }
-    if (line.startsWith("data:")) {
-      buf.push(line.slice(5).trim());
-    }
+  } catch {
+    // ignore
   }
-  flush();
-  return out;
+  return "";
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -51,25 +44,44 @@ rl.on("line", (line) => {
     }
 
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-        },
-        body: trimmed,
-      });
+      const token = readGatewayToken();
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
+      const res = await fetch(endpoint, { method: "POST", headers, body: trimmed });
       if (res.status === 202 || res.status === 204) return;
-      const text = await res.text();
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
 
-      if (ct.includes("text/event-stream")) {
-        for (const msg of parseSseData(text)) {
-          process.stdout.write(`${msg}\n`);
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (ct.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let carry = "";
+        let dataLines: string[] = [];
+        const flush = () => {
+          if (!dataLines.length) return;
+          const joined = dataLines.join("\n").trim();
+          dataLines = [];
+          if (joined) process.stdout.write(`${joined}\n`);
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          carry += decoder.decode(value, { stream: true });
+          const lines = carry.split(/\r?\n/);
+          carry = lines.pop() ?? "";
+          for (const l of lines) {
+            if (!l.trim()) flush();
+            else if (l.startsWith("data:")) dataLines.push(l.slice(5).trim());
+          }
         }
-      } else if (text.trim()) {
-        process.stdout.write(`${text.trim()}\n`);
+        if (carry.startsWith("data:")) dataLines.push(carry.slice(5).trim());
+        flush();
+      } else {
+        const text = (await res.text()).trim();
+        if (text) process.stdout.write(`${text}\n`);
       }
     } catch (err) {
       if (parsedId !== undefined) {
@@ -80,7 +92,7 @@ rl.on("line", (line) => {
             id: parsedId,
             error: {
               code: -32000,
-              message: `Jarvis Lite offline em ${endpoint} (${msg}). Abra o app Jarvis Lite e tente novamente.`,
+              message: `Jarvis offline em ${endpoint} (${msg}). Abra o aplicativo Jarvis e tente novamente.`,
             },
           })}\n`,
         );

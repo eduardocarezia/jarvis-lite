@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arraste o Jarvis para as Permissões</title>
+  <style>
+    :root {
+      --bg: #070B0E;
+      --surface: #0E1419;
+      --hairline: rgba(255, 255, 255, 0.12);
+      --text: #F0F6FA;
+      --muted: #94A3B8;
+      --emerald: #4ADE80;
+      --mint: #5EEAD4;
+      --amber: #FBBF24;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      color: var(--text);
+      font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    .panel {
+      width: 100%;
+      height: 100%;
+      background: rgba(7, 11, 14, 0.97);
+      border: 1px solid rgba(74, 222, 128, 0.45);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+    }
+    .top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      -webkit-app-region: drag;
+    }
+    .eyebrow {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--mint);
+    }
+    .close-btn {
+      -webkit-app-region: no-drag;
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .drag-tile {
+      width: 92px;
+      height: 92px;
+      border-radius: 22px;
+      background: linear-gradient(145deg, #131B22, #0A1015);
+      border: 2px dashed rgba(74, 222, 128, 0.75);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: grab;
+      box-shadow: 0 0 28px rgba(74, 222, 128, 0.2);
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .drag-tile:hover {
+      transform: scale(1.05);
+      border-color: var(--emerald);
+    }
+    .drag-tile:active { cursor: grabbing; transform: scale(0.97); }
+    .drag-tile img {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .drag-tile span {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--emerald);
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    p {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .status {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--amber);
+    }
+    .status.granted {
+      border-color: rgba(74, 222, 128, 0.5);
+      background: rgba(74, 222, 128, 0.12);
+      color: var(--emerald);
+    }
+    .actions {
+      width: 100%;
+      display: flex;
+      gap: 8px;
+    }
+    .btn {
+      flex: 1;
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-primary {
+      border: none;
+      background: var(--emerald);
+      color: #070B0E;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="top" data-tauri-drag-region>
+      <span id="eyebrow" class="eyebrow">PERMISSÃO MACOS</span>
+      <button id="btn-close" class="close-btn" type="button">✕</button>
+    </div>
+
+    <div>
+      <h1 id="heading">Arraste o ícone do Jarvis para a lista</h1>
+      <p id="desc">Segure o ícone abaixo e solte dentro da janela <strong>Ajustes do Sistema → Acessibilidade</strong>.</p>
+    </div>
+
+    <div id="drag-tile" class="drag-tile" title="Clique e arraste para a lista de permissões">
+      <img src="/assets/alien-logo.png" alt="Jarvis" draggable="false" />
+      <span>Arraste-me ↗</span>
+    </div>
+
+    <div id="status" class="status">Aguardando liberação nos Ajustes...</div>
+
+    <div class="actions">
+      <button id="btn-reopen" class="btn" type="button">Abrir Ajustes</button>
+      <button id="btn-move" class="btn btn-primary" style="display:none" type="button">Mover p/ Aplicativos</button>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const kind = params.get("kind") === "screen_recording" ? "screen_recording" : "accessibility";
+    const eyebrowEl = document.getElementById("eyebrow");
+    const headingEl = document.getElementById("heading");
+    const descEl = document.getElementById("desc");
+    const statusEl = document.getElementById("status");
+    const dragTile = document.getElementById("drag-tile");
+    const btnMove = document.getElementById("btn-move");
+
+    if (kind === "screen_recording") {
+      eyebrowEl.textContent = "GRAVAÇÃO DE TELA · MACOS";
+      headingEl.textContent = "Arraste o Jarvis para Gravação de Tela";
+      descEl.innerHTML = "Solte o ícone abaixo na lista de <strong>Gravação de Tela</strong> (para a Mini-TV PiP e OCR).";
+    }
+
+    function invokeTauri(cmd, args = {}) {
+      const inv = window.__TAURI__?.core?.invoke;
+      if (inv) return inv(cmd, args).catch(() => null);
+      return Promise.resolve(null);
+    }
+
+    document.getElementById("btn-close").addEventListener("click", () => invokeTauri("hide_drag_guide"));
+    document.getElementById("btn-reopen").addEventListener("click", () => {
+      fetch("/api/desktop/permissions/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pane: kind, prompt: true }),
+      }).catch(() => {});
+    });
+
+    btnMove.addEventListener("click", async () => {
+      statusEl.textContent = "Movendo para /Applications...";
+      const res = await invokeTauri("move_to_applications");
+      if (res) statusEl.textContent = String(res);
+    });
+
+    // Native macOS NSDraggingSession of the real Jarvis.app bundle (via tauri-plugin-drag)
+    dragTile.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      invokeTauri("start_app_drag");
+    });
+
+    async function poll() {
+      try {
+        const res = await fetch("/api/desktop/permissions");
+        if (res.ok) {
+          const p = await res.json();
+          if (p.isTranslocated) {
+            btnMove.style.display = "block";
+            statusEl.textContent = "App aberto direto do DMG — clique em 'Mover p/ Aplicativos' primeiro.";
+          } else {
+            btnMove.style.display = "none";
+          }
+          const ok = kind === "screen_recording" ? p.screenRecording === "granted" : p.accessibility === "granted";
+          if (ok) {
+            statusEl.classList.add("granted");
+            statusEl.textContent = "Liberado com sucesso ✓ Fechando guia...";
+            setTimeout(() => invokeTauri("hide_drag_guide"), 1400);
+            return;
+          }
+        }
+      } catch {}
+      setTimeout(poll, 1100);
+    }
+    poll();
+  </script>
+</body>
+</html>

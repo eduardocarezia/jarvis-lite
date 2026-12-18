@@ -51,4 +51,4 @@ fs.copyFileSync(
   path.join(distDir, "sidepanel/styles.css"),
 );
 
-console.log("✓ Extensão Jarvis Lite in Chrome compilada em packages/extension/dist");
+console.log("✓ Extensão Jarvis in Chrome compilada em packages/extension/dist");

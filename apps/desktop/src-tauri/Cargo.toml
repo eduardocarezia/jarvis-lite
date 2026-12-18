@@ -1,7 +1,7 @@
 [package]
-name = "jarvis-lite"
-version = "1.0.0"
-description = "Jarvis Lite — Chrome + WhatsApp local MCP desktop wrapper"
+name = "jarvis"
+version = "1.1.0"
+description = "Jarvis — Controle de PC em segundo plano, Chrome e WhatsApp via MCP local (MIT)"
 authors = ["Eduardo Carezia / Automatiza AI"]
 license = "MIT"
 edition = "2021"
@@ -10,6 +10,23 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-drag = "2"
+drag = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+rand = "0.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }

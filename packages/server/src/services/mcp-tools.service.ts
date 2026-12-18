@@ -1,604 +1,687 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-import fs from "node:fs";
-import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { JARVIS_LITE_VERSION, type PageSnapshot, type TabInfo } from "@jarvis-lite/shared";
+import { JARVIS_VERSION, type MediaItem, type PageSnapshot, type TabInfo } from "@jarvis-lite/shared";
 import type { ChromeHubService } from "./chrome-hub.service.js";
-import { MediaDownloadService } from "./media-download.service.js";
+import type { DesktopControlService } from "./desktop-control.service.js";
+import type { MediaDownloadService } from "./media-download.service.js";
+import type { McpInstallerService } from "./mcp-installer.service.js";
+import type { SecurityService } from "./security.service.js";
 import type { WhatsAppSupervisorService } from "./whatsapp-supervisor.service.js";
 
-function okJson(data: unknown) {
-  return {
-    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
-  };
+function textContent(text: string) {
+  return { content: [{ type: "text" as const, text }] };
 }
 
-function errText(err: unknown) {
+function jsonContent(data: unknown) {
+  return textContent(JSON.stringify(data, null, 2));
+}
+
+function errorContent(err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
-  return {
-    isError: true,
-    content: [{ type: "text" as const, text: `Erro: ${message}` }],
-  };
+  return { content: [{ type: "text" as const, text: `Erro: ${message}` }], isError: true };
 }
 
-function formatSnapshotForAgent(snap: PageSnapshot): string {
-  const lines: string[] = [
-    `# ${snap.title || "(sem título)"}`,
-    `URL: ${snap.url}`,
-    `Tab ID: ${snap.tabId} | Viewport: ${snap.viewport.width}x${snap.viewport.height} | Scroll: ${snap.viewport.scrollY}/${snap.viewport.scrollHeight}`,
-    "",
-    `## Elementos Interativos (${snap.elements.length})`,
-  ];
-
-  for (const el of snap.elements) {
-    const attrs: string[] = [el.tag];
-    if (el.role) attrs.push(`role=${el.role}`);
-    if (el.type) attrs.push(`type=${el.type}`);
-    if (el.name) attrs.push(`name="${el.name}"`);
-    if (el.placeholder) attrs.push(`placeholder="${el.placeholder}"`);
-    if (el.value) attrs.push(`value="${el.value.slice(0, 80)}"`);
-    if (el.href) attrs.push(`href="${el.href.slice(0, 120)}"`);
-    if (el.disabled) attrs.push("disabled");
-    if (el.checked) attrs.push("checked");
-
-    const label = el.ariaLabel || el.text || "(sem texto)";
-    lines.push(
-      `[${el.ref}] <${attrs.join(" ")}> "${label.replace(/\s+/g, " ").trim().slice(0, 120)}" @(${Math.round(el.rect.x)},${Math.round(el.rect.y)})`,
-    );
-  }
-
-  lines.push("", "## Conteúdo Visível da Página", snap.text.slice(0, 12_000));
-  return lines.join("\n");
+export interface JarvisMcpDependencies {
+  hub: ChromeHubService;
+  desktop: DesktopControlService;
+  whatsapp: WhatsAppSupervisorService;
+  mediaService: MediaDownloadService;
+  installer: McpInstallerService;
+  security: SecurityService;
 }
 
-export function createJarvisLiteMcpServer(
-  hub: ChromeHubService,
-  whatsapp: WhatsAppSupervisorService,
-  mediaService?: MediaDownloadService,
-): McpServer {
-  const media = mediaService ?? new MediaDownloadService(hub);
-  const server = new McpServer({
-    name: "jarvis-lite",
-    version: JARVIS_LITE_VERSION,
-  });
+/**
+ * Creates the consolidated Jarvis MCP Server (26 focused tools — GAP-13):
+ * - 4 composite Desktop PC Control tools (with 5-layer off-focus & Two-Phase Async Layer 4 approval)
+ * - 6 WhatsApp local tools (read-only by default + Untrusted External Content envelope)
+ * - 16 Chrome tools (including isolated Jarvis window, sandboxed upload & Untrusted envelope)
+ */
+export function createJarvisLiteMcpServer(deps: JarvisMcpDependencies): McpServer {
+  const { hub, desktop, whatsapp, mediaService, installer, security } = deps;
+  const server = new McpServer({ name: "jarvis", version: JARVIS_VERSION });
 
-  // ============================================================
-  // WHATSAPP TOOLS (6) — Leitura + Envio controlado por toggle
-  // ============================================================
+  // =========================================================================
+  // DESKTOP PC CONTROL (4 composite tools · 5-Layer Off-Focus + Layer 4 Async)
+  // =========================================================================
+
+  server.tool(
+    "pc_apps",
+    "Gerencia controle do PC local (status/permissões, listar janelas, abrir app em segundo plano, guia para instalar a extensão do Chrome automaticamente ou parar tudo).",
+    {
+      action: z
+        .enum(["status", "list_windows", "open_app", "setup_chrome_extension_guide", "stop_all"])
+        .describe("Ação desejada."),
+      appName: z.string().optional().describe("Nome do app (ex.: Google Chrome, Notes, Excel, Figma)."),
+      bundleId: z.string().optional().describe("Bundle ID macOS opcional (ex.: com.google.Chrome)."),
+      appPath: z.string().optional().describe("Caminho do executável opcional."),
+      url: z.string().optional().describe("URL opcional para abrir no app."),
+      isolatedWorkspace: z
+        .boolean()
+        .optional()
+        .describe("Se true, abre 2ª instância com perfil persistente isolado do Jarvis (somente para apps Desktop/Electron)."),
+      onScreenOnly: z.boolean().optional().describe("Para list_windows: retornar apenas janelas visíveis."),
+    },
+    async ({ action, appName, bundleId, appPath, url, isolatedWorkspace, onScreenOnly }) => {
+      try {
+        if (action === "status") {
+          await desktop.refreshPermissions().catch(() => {});
+          return jsonContent(desktop.getStatusSnapshot());
+        }
+        if (action === "list_windows") {
+          const windows = await desktop.listWindows({ onScreenOnly, appName });
+          return jsonContent({ count: windows.length, windows });
+        }
+        if (action === "open_app") {
+          const res = await desktop.openApp({ appName, bundleId, appPath, url, isolatedWorkspace });
+          return jsonContent(res);
+        }
+        if (action === "setup_chrome_extension_guide") {
+          const extDir = installer.getExtensionDir();
+          const chromeConnected = hub.isExtensionConnected();
+          if (!chromeConnected) {
+            await installer.openChromeExtensions().catch(() => {});
+          }
+          return jsonContent({
+            chromeConnected,
+            extensionDir: extDir,
+            platform: process.platform,
+            instructionsForAi: chromeConnected
+              ? "A extensão do Chrome já está conectada ao vivo! Pode usar as tools chrome_* diretamente."
+              : [
+                  `1. A página chrome://extensions já foi aberta (ou use pc_apps(list_windows, appName='Chrome') para localizar a janela do navegador).`,
+                  `2. Use pc_inspect(windowId, mode='full') para localizar o switch 'Modo do desenvolvedor' / 'Developer mode' e ative com pc_interact se estiver desligado.`,
+                  `3. Clique no botão 'Carregar sem compactação' / 'Load unpacked' via pc_interact.`,
+                  process.platform === "darwin"
+                    ? `4. No seletor de pastas do macOS, pressione Cmd+Shift+G (pc_interact action='press_key', key='g', modifiers=['cmd','shift']), digite o caminho exato "${extDir}", aperte Enter e confirme 'Selecionar' / 'Select'.`
+                    : `4. No seletor de pastas do Windows, clique na barra de endereço (ou Alt+D), cole o caminho exato "${extDir}", aperte Enter e clique em 'Selecionar pasta'.`,
+                  `5. Chame chrome_list_tabs para confirmar que a extensão conectou ao vivo.`,
+                ],
+          });
+        }
+        if (action === "stop_all") {
+          await desktop.panicAll();
+          return textContent("Todas as automações de PC foram interrompidas e os leases revogados.");
+        }
+        return errorContent("Ação inválida em pc_apps.");
+      } catch (e) {
+        return errorContent(e);
+      }
+    },
+  );
+
+  server.tool(
+    "pc_inspect",
+    "Inspeciona uma janela do PC em segundo plano (sem roubar foco). Prefira mode='ui_tree' (ultra leve em tokens); use 'screenshot' ou 'ocr' para apps sem acessibilidade.",
+    {
+      windowId: z.string().optional().describe("windowId obtido via pc_apps(list_windows)."),
+      pid: z.number().int().optional().describe("PID da janela alvo."),
+      mode: z.enum(["ui_tree", "screenshot", "ocr", "full"]).optional().describe("Modo de inspeção (padrão: ui_tree)."),
+      maxWidth: z.number().int().min(320).max(1600).optional().describe("Largura máxima do screenshot JPEG (padrão: 1280)."),
+    },
+    async ({ windowId, pid, mode, maxWidth }) => {
+      try {
+        const chosen = mode ?? "ui_tree";
+        if (chosen === "ui_tree") {
+          const tree = await desktop.readUiTree({ windowId, pid });
+          return textContent(
+            `Janela: ${tree.window.appName} — "${tree.window.title}" (windowId=${tree.window.windowId}, pid=${tree.window.pid})\n` +
+              `Elementos (${tree.nodes.length}, coords 0..1000):\n` +
+              (tree.compactText || "(árvore vazia — tente mode='ocr' ou mode='screenshot')"),
+          );
+        }
+
+        const runOcr = chosen === "ocr" || chosen === "full";
+        const cap = await desktop.captureWindow({ windowId, pid, maxWidth: maxWidth ?? 1280, runOcr });
+        const ocrSummary =
+          cap.ocrBlocks && cap.ocrBlocks.length > 0
+            ? "\nTextos OCR (coords 0..1000):\n" +
+              cap.ocrBlocks
+                .slice(0, 80)
+                .map((b) => {
+                  const cx = Math.round((b.boundsNorm.x + b.boundsNorm.width / 2) * 1000);
+                  const cy = Math.round((b.boundsNorm.y + b.boundsNorm.height / 2) * 1000);
+                  return `"${b.text}" @(${cx},${cy})`;
+                })
+                .join("\n")
+            : "";
+
+        if (chosen === "ocr") {
+          return textContent(
+            `OCR de ${cap.appName} — "${cap.title}" (windowId=${cap.windowId}):${ocrSummary || "\n(nenhum texto reconhecido)"}`,
+          );
+        }
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Captura de ${cap.appName} — "${cap.title}" (windowId=${cap.windowId}, ${cap.width}x${cap.height})${ocrSummary}`,
+            },
+            {
+              type: "image" as const,
+              data: cap.dataBase64,
+              mimeType: cap.mimeType,
+            },
+          ],
+        };
+      } catch (e) {
+        return errorContent(e);
+      }
+    },
+  );
+
+  server.tool(
+    "pc_interact",
+    "Executa clique, digitação, atalho de teclado ou rolagem em uma janela do PC usando a escada off-focus de 5 camadas. Se o app exigir Camada 4, retorna approval_required para o usuário aprovar em 1 clique no Notch/PiP.",
+    {
+      windowId: z.string().optional().describe("windowId da janela alvo."),
+      pid: z.number().int().optional().describe("PID da janela alvo."),
+      action: z
+        .enum(["click", "double_click", "right_click", "type", "press_key", "scroll", "focus_window"])
+        .describe("Ação a executar."),
+      ref: z.string().optional().describe("Referência do elemento (ex.: u12) obtida via pc_inspect(ui_tree)."),
+      targetText: z
+        .string()
+        .optional()
+        .describe("Texto visível do botão/campo (resolve automaticamente via Acessibilidade + OCR)."),
+      xNorm: z.number().optional().describe("Coordenada X normalizada (0..1000 ou 0..1) relativa à janela."),
+      yNorm: z.number().optional().describe("Coordenada Y normalizada (0..1000 ou 0..1) relativa à janela."),
+      text: z.string().optional().describe("Texto a digitar (suporta acentos PT-BR/ABNT2)."),
+      key: z.string().optional().describe("Tecla (ex.: Enter, Tab, Escape, g, v, c)."),
+      modifiers: z.array(z.string()).optional().describe("Modificadores (cmd, ctrl, shift, alt)."),
+      scrollDeltaY: z.number().optional().describe("Delta vertical de rolagem (negativo rola para baixo)."),
+    },
+    async (params) => {
+      try {
+        const res = await desktop.interact(params);
+        return jsonContent(res);
+      } catch (e) {
+        return errorContent(e);
+      }
+    },
+  );
+
+  server.tool(
+    "pc_wait_approval",
+    "Aguarda até 20 segundos pela aprovação 1-clique do usuário no Notch/PiP (Camada 4) e executa a ação automaticamente assim que aprovada.",
+    {
+      approvalId: z.string().describe("approvalId retornado por pc_interact quando status='approval_required'."),
+      waitSeconds: z.number().int().min(1).max(20).optional().describe("Segundos de espera por chamada (máx 20s)."),
+    },
+    async ({ approvalId, waitSeconds }) => {
+      try {
+        const res = await desktop.waitApprovalAndExecute(approvalId, waitSeconds ?? 20);
+        return jsonContent(res);
+      } catch (e) {
+        return errorContent(e);
+      }
+    },
+  );
+
+  // =========================================================================
+  // WHATSAPP TOOLS (6 tools · Read-only default + Untrusted Content Envelope)
+  // =========================================================================
 
   server.tool(
     "whatsapp_status",
-    "Retorna o status da conexão local do WhatsApp no Jarvis Lite, conta pareada, total de conversas/mensagens sincronizadas e se o envio pelo MCP está liberado.",
+    "Verifica o status do WhatsApp local no Jarvis (conectado, número pareado, estatísticas e se envio está habilitado).",
     {},
     async () => {
       try {
         const snap = await whatsapp.refreshStatus();
-        return okJson(snap);
-      } catch (err) {
-        return errText(err);
+        return jsonContent({
+          running: snap.running,
+          connected: snap.connected,
+          allowSend: snap.allowSend,
+          status: snap.pairing.status,
+          jid: snap.pairing.jid,
+          pushName: snap.pairing.pushName,
+          stats: snap.stats,
+          error: snap.error,
+        });
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "whatsapp_list_chats",
-    "Lista conversas recentes do WhatsApp sincronizadas localmente (diretas e grupos). Permite filtrar por nome/número, apenas grupos, apenas diretas ou apenas não lidas.",
+    "Lista conversas recentes do WhatsApp local (contatos e grupos), com busca opcional por nome ou número.",
     {
-      query: z.string().optional().describe("Filtro opcional por nome da conversa, número ou última mensagem."),
-      includeArchived: z.boolean().optional().default(false).describe("Incluir conversas arquivadas."),
-      groupsOnly: z.boolean().optional().default(false).describe("Listar apenas grupos."),
-      directOnly: z.boolean().optional().default(false).describe("Listar apenas conversas individuais."),
-      unreadOnly: z.boolean().optional().default(false).describe("Listar apenas conversas com mensagens não lidas."),
-      limit: z.number().int().min(1).max(300).optional().default(50).describe("Máximo de conversas (padrão: 50)."),
+      query: z.string().optional().describe("Filtro opcional por nome, grupo ou telefone."),
+      limit: z.number().int().min(1).max(100).optional().describe("Máximo de conversas (padrão: 25)."),
     },
-    async (params) => {
+    async ({ query, limit }) => {
       try {
-        const chats = await whatsapp.listChats(params);
-        return okJson({ count: chats.length, chats });
-      } catch (err) {
-        return errText(err);
+        const chats = await whatsapp.listChats({ query, limit: limit ?? 25 });
+        return textContent(security.wrapUntrustedExternalContent("whatsapp", { count: chats.length, chats }));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "whatsapp_get_messages",
-    "Lê mensagens recentes do WhatsApp. Aceita 'chatJid' exato OU 'chat' com nome/telefone (busca automática inteligente). Se ambos forem omitidos, retorna as mensagens mais recentes de todas as conversas.",
+    "Lê mensagens de uma conversa do WhatsApp local por nome, telefone ou JID.",
     {
-      chatJid: z.string().optional().describe("JID exato da conversa (ex.: 5511999998888@s.whatsapp.net ou 120363...@g.us)."),
-      chat: z.string().optional().describe("Nome do contato/grupo ou telefone (ex.: 'Maria' ou '5511999998888')."),
-      kind: z.string().optional().describe("Filtrar por tipo: text, audio, ptt_voice_note, image, video, document."),
-      fromMe: z.boolean().optional().describe("Se true, apenas mensagens enviadas por você; se false, apenas recebidas."),
-      limit: z.number().int().min(1).max(300).optional().default(50).describe("Quantidade de mensagens (padrão: 50)."),
-      offset: z.number().int().min(0).optional().default(0).describe("Deslocamento para paginação."),
+      chat: z.string().optional().describe("Nome do contato/grupo ou telefone (ex.: 'João', '5511999998888')."),
+      chatJid: z.string().optional().describe("JID exato da conversa, se já conhecido."),
+      limit: z.number().int().min(1).max(200).optional().describe("Quantidade de mensagens (padrão: 30)."),
+      offset: z.number().int().min(0).optional().describe("Deslocamento para paginar mensagens mais antigas."),
     },
-    async (params) => {
+    async ({ chat, chatJid, limit, offset }) => {
       try {
-        const res = await whatsapp.getMessages(params);
-        return okJson(res);
-      } catch (err) {
-        return errText(err);
+        const res = await whatsapp.getMessages({ chat, chatJid, limit: limit ?? 30, offset });
+        return textContent(security.wrapUntrustedExternalContent("whatsapp", res));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "whatsapp_search_messages",
-    "Busca textual em todas as mensagens do WhatsApp sincronizadas localmente (ou dentro de uma conversa específica).",
+    "Busca mensagens por palavra-chave em todo o histórico local do WhatsApp.",
     {
-      query: z.string().min(1).describe("Palavra ou trecho para pesquisar nas mensagens."),
-      chatJid: z.string().optional().describe("Opcional: restringir busca a um chatJid específico."),
-      chat: z.string().optional().describe("Opcional: restringir busca pelo nome do contato ou grupo."),
-      limit: z.number().int().min(1).max(300).optional().default(50),
-      offset: z.number().int().min(0).optional().default(0),
+      query: z.string().min(1).describe("Termo ou frase a buscar."),
+      chatJid: z.string().optional().describe("Opcional: restringir busca a um chat específico."),
+      limit: z.number().int().min(1).max(100).optional().describe("Máximo de resultados (padrão: 25)."),
     },
-    async (params) => {
+    async ({ query, chatJid, limit }) => {
       try {
-        const res = await whatsapp.searchMessages(params);
-        return okJson(res);
-      } catch (err) {
-        return errText(err);
+        const found = await whatsapp.searchMessages({ query, chatJid, limit: limit ?? 25 });
+        return textContent(security.wrapUntrustedExternalContent("whatsapp", found));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "whatsapp_list_contacts",
-    "Lista contatos e grupos sincronizados do WhatsApp para encontrar JIDs e números rapidamente.",
+    "Lista contatos e grupos sincronizados do WhatsApp local.",
     {
-      query: z.string().optional().describe("Filtrar por nome ou telefone."),
-      limit: z.number().int().min(1).max(300).optional().default(100),
+      query: z.string().optional().describe("Filtro opcional por nome ou telefone."),
+      limit: z.number().int().min(1).max(200).optional().describe("Máximo de contatos (padrão: 50)."),
     },
-    async (params) => {
+    async ({ query, limit }) => {
       try {
-        const contacts = await whatsapp.listContacts(params);
-        return okJson({ count: contacts.length, contacts });
-      } catch (err) {
-        return errText(err);
+        const contacts = await whatsapp.listContacts({ query, limit: limit ?? 50 });
+        return textContent(security.wrapUntrustedExternalContent("whatsapp", { count: contacts.length, contacts }));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "whatsapp_send_message",
-    "Envia uma mensagem de texto pelo WhatsApp local. Requer que a chave 'Permitir envio pelo MCP' esteja ativada no painel do Jarvis Lite.",
+    "Envia mensagem de texto no WhatsApp local (somente se 'Permitir envio pela IA' estiver ativado no painel; limite de 5 envios/minuto).",
     {
-      chatJid: z.string().optional().describe("JID da conversa ou grupo (ex.: 5511999998888@s.whatsapp.net)."),
-      chat: z.string().optional().describe("Nome do contato ou grupo para envio."),
-      phone: z.string().optional().describe("Telefone com DDI+DDD (ex.: 5511999998888)."),
-      text: z.string().min(1).describe("Texto da mensagem a enviar."),
-      replyToMessageId: z.string().optional().describe("ID opcional da mensagem sendo respondida."),
+      chat: z.string().optional().describe("Nome do contato/grupo, telefone com DDI+DDD ou JID."),
+      phone: z.string().optional().describe("Telefone opcional com DDI+DDD."),
+      text: z.string().min(1).describe("Texto da mensagem."),
     },
-    async (params) => {
+    async ({ chat, phone, text }) => {
       try {
-        const res = await whatsapp.sendMessage(params);
-        return okJson(res);
-      } catch (err) {
-        return errText(err);
+        const rate = security.checkWhatsAppSendRateLimit(5);
+        if (!rate.allowed) {
+          throw new Error("Limite de segurança de 5 mensagens WhatsApp por minuto atingido.");
+        }
+        const res = await whatsapp.sendMessage({ chat: chat || phone, phone, text });
+        security.audit({ category: "whatsapp", action: "send_message", allowed: true, meta: { chat: chat || phone } });
+        return jsonContent(res);
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
-  // ============================================================
-  // CHROME TOOLS (24) — Navegador real (logins, cookies, abas)
-  // ============================================================
+  // =========================================================================
+  // CHROME TOOLS (16 consolidated tools · Isolated Jarvis Window + Sandboxed)
+  // =========================================================================
 
   server.tool(
     "chrome_list_tabs",
-    "Lista todas as abas abertas no Google Chrome real do usuário (com seus logins, cookies e sessões ativas).",
+    "Lista abas abertas no Google Chrome real do usuário (já logado).",
     {},
     async () => {
       try {
         const tabs = await hub.invokeChrome<TabInfo[]>("list_tabs");
-        return okJson(tabs);
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_get_active_tab",
-    "Retorna informações da aba ativa atual do Google Chrome do usuário.",
-    {},
-    async () => {
-      try {
-        return okJson(await hub.invokeChrome<TabInfo>("get_active_tab"));
-      } catch (err) {
-        return errText(err);
+        return jsonContent({ count: tabs.length, tabs });
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_new_tab",
-    "Abre uma nova aba no Google Chrome em segundo plano por padrão (sem roubar o foco).",
+    "Abre uma nova aba no Chrome (por padrão dentro de uma janela dedicada em segundo plano do Jarvis para não atrapalhar a aba onde o usuário trabalha).",
     {
-      url: z.string().url().optional().describe("URL para abrir."),
-      active: z.boolean().optional().default(false),
+      url: z.string().optional().describe("URL para abrir."),
+      inBackgroundWindow: z
+        .boolean()
+        .optional()
+        .describe("Se true (padrão), abre na janela isolada em segundo plano do Jarvis mantendo logins do Chrome."),
     },
-    async ({ url, active }) => {
+    async ({ url, inBackgroundWindow }) => {
       try {
-        return okJson(await hub.invokeChrome<TabInfo>("new_tab", { url, active }));
-      } catch (err) {
-        return errText(err);
+        const useIsolated = inBackgroundWindow !== false;
+        const tab = await hub.invokeChrome<TabInfo>("new_tab", {
+          url,
+          active: !useIsolated,
+          inJarvisWindow: useIsolated,
+        });
+        return jsonContent(tab);
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_close_tab",
-    "Fecha uma aba específica do Google Chrome pelo tabId.",
+    "Fecha uma aba do Chrome pelo tabId.",
     { tabId: z.number().int() },
     async ({ tabId }) => {
       try {
-        return okJson(await hub.invokeChrome("close_tab", { tabId }));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_switch_tab",
-    "Ativa uma aba específica do Google Chrome.",
-    {
-      tabId: z.number().int(),
-      focusWindow: z.boolean().optional().default(false),
-    },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("switch_tab", params));
-      } catch (err) {
-        return errText(err);
+        await hub.invokeChrome("close_tab", { tabId });
+        return textContent(`Aba ${tabId} fechada.`);
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_navigate",
-    "Navega uma aba (ou a aba ativa) para uma URL e aguarda o carregamento.",
-    {
-      url: z.string().url(),
-      tabId: z.number().int().optional(),
-    },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("navigate", params));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_go_back",
-    "Volta uma página no histórico da aba.",
-    { tabId: z.number().int().optional() },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("go_back", params));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_go_forward",
-    "Avança uma página no histórico da aba.",
-    { tabId: z.number().int().optional() },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("go_forward", params));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_reload",
-    "Recarrega a aba atual ou informada.",
+    "Navega uma aba do Chrome para uma URL (também suporta back, forward e reload).",
     {
       tabId: z.number().int().optional(),
-      bypassCache: z.boolean().optional().default(false),
+      url: z.string().optional().describe("URL completa (obrigatória para navegação normal)."),
+      direction: z.enum(["url", "back", "forward", "reload"]).optional().describe("Padrão: url."),
     },
-    async (params) => {
+    async ({ tabId, url, direction }) => {
       try {
-        return okJson(await hub.invokeChrome("reload", params));
-      } catch (err) {
-        return errText(err);
+        const dir = direction ?? "url";
+        if (dir === "back") return jsonContent(await hub.invokeChrome("go_back", { tabId }));
+        if (dir === "forward") return jsonContent(await hub.invokeChrome("go_forward", { tabId }));
+        if (dir === "reload") return jsonContent(await hub.invokeChrome("reload", { tabId }));
+        if (!url) throw new Error("Informe url para navegar.");
+        return jsonContent(await hub.invokeChrome("navigate", { tabId, url }));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_read_page",
-    "Lê o conteúdo visível e lista todos os elementos interativos da página com referências [ref_1], [ref_2]... para clicar ou digitar com precisão.",
+    "Lê texto e lista compacta de elementos interativos (ref e1, e2...) de uma aba do Chrome.",
     {
       tabId: z.number().int().optional(),
-      maxElements: z.number().int().min(10).max(400).optional().default(180),
-      includeText: z.boolean().optional().default(true),
+      maxElements: z.number().int().min(10).max(200).optional().describe("Máximo de elementos (padrão: 80)."),
     },
-    async (params) => {
+    async ({ tabId, maxElements }) => {
       try {
-        const snap = await hub.invokeChrome<PageSnapshot>("read_page", params);
-        return { content: [{ type: "text" as const, text: formatSnapshotForAgent(snap) }] };
-      } catch (err) {
-        return errText(err);
+        const snap = await hub.invokeChrome<PageSnapshot>("read_page", { tabId, maxElements: maxElements ?? 80 });
+        const summary = [
+          `Aba ${snap.tabId}: ${snap.title}`,
+          `URL: ${snap.url}`,
+          `Viewport: ${snap.viewport.width}x${snap.viewport.height} (scrollY=${snap.viewport.scrollY}/${snap.viewport.scrollHeight})`,
+          "",
+          `--- ELEMENTOS INTERATIVOS (${snap.elements.length}) ---`,
+          ...snap.elements.map((el) => {
+            const label = el.text || el.ariaLabel || el.placeholder || el.name || el.href || "";
+            const val = el.value ? ` val="${el.value}"` : "";
+            return `[${el.ref}] <${el.tag}${el.type ? ` type=${el.type}` : ""}> ${label.slice(0, 70)}${val}`;
+          }),
+          "",
+          "--- TEXTO DA PÁGINA ---",
+          snap.text.slice(0, 6000),
+        ].join("\n");
+        return textContent(security.wrapUntrustedExternalContent("web_page", summary));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_click",
-    "Clica em um elemento usando ref (obtido no chrome_read_page), seletor CSS ou coordenadas (x, y).",
+    "Clica em um elemento da aba do Chrome por ref (e1...), seletor CSS ou coordenadas (x, y).",
     {
       tabId: z.number().int().optional(),
       ref: z.string().optional(),
       selector: z.string().optional(),
       x: z.number().optional(),
       y: z.number().optional(),
-      doubleClick: z.boolean().optional().default(false),
+      doubleClick: z.boolean().optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("click", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("click", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_type",
-    "Foca um campo de texto (por ref ou selector) e digita o texto informado.",
+    "Digita texto em um campo da página do Chrome.",
     {
       tabId: z.number().int().optional(),
       ref: z.string().optional(),
       selector: z.string().optional(),
       text: z.string(),
-      clearFirst: z.boolean().optional().default(false),
-      pressEnter: z.boolean().optional().default(false),
+      clear: z.boolean().optional(),
+      pressEnter: z.boolean().optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("type", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("type", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_press_key",
-    "Pressiona uma tecla ou atalho (ex.: Enter, Escape, Tab, ArrowDown, Backspace).",
+    "Pressiona tecla/atalho na aba do Chrome (Enter, Escape, Tab, ArrowDown etc.).",
     {
       tabId: z.number().int().optional(),
       key: z.string(),
+      ctrl: z.boolean().optional(),
+      shift: z.boolean().optional(),
+      alt: z.boolean().optional(),
+      meta: z.boolean().optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("press_key", params));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_hover",
-    "Move o cursor sobre um elemento (por ref, selector ou x/y).",
-    {
-      tabId: z.number().int().optional(),
-      ref: z.string().optional(),
-      selector: z.string().optional(),
-      x: z.number().optional(),
-      y: z.number().optional(),
-    },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("hover", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("press_key", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_scroll",
-    "Rola a página ou centraliza um elemento (toRef).",
+    "Rola a aba do Chrome para cima/baixo ou até um elemento.",
     {
       tabId: z.number().int().optional(),
-      direction: z.enum(["up", "down", "left", "right"]).optional().default("down"),
-      amount: z.number().int().min(50).max(5000).optional().default(600),
-      toRef: z.string().optional(),
+      direction: z.enum(["up", "down", "top", "bottom"]).optional(),
+      amount: z.number().optional(),
+      ref: z.string().optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("scroll", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("scroll", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_select_option",
-    "Seleciona uma opção em um <select> por valor ou texto visível.",
+    "Seleciona uma opção em um <select> da página.",
     {
       tabId: z.number().int().optional(),
       ref: z.string().optional(),
       selector: z.string().optional(),
-      value: z.string(),
+      value: z.string().optional(),
+      label: z.string().optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("select_option", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("select_option", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_upload_file",
-    "Anexa arquivos locais do disco diretamente em um <input type='file'> via CDP.",
+    "Anexa arquivo(s) locais em um <input type='file'> (com sandbox bloqueando pastas sensíveis como ~/.ssh, .env e tokens).",
     {
       tabId: z.number().int().optional(),
       ref: z.string().optional(),
       selector: z.string().optional(),
-      files: z.array(z.string().min(1)).min(1),
+      files: z.array(z.string()).min(1),
     },
-    async ({ tabId, ref, selector, files }) => {
+    async (params) => {
       try {
-        const resolvedFiles: string[] = [];
-        for (const rawPath of files) {
-          const absPath = path.resolve(rawPath);
-          if (!fs.existsSync(absPath)) throw new Error(`Arquivo não encontrado: ${absPath}`);
-          resolvedFiles.push(absPath);
+        const check = security.checkUploadPaths(params.files);
+        if (!check.allowed) {
+          security.audit({
+            category: "chrome",
+            action: "upload_file",
+            allowed: false,
+            reason: check.reason,
+            meta: { files: params.files },
+          });
+          throw new Error(check.reason || "Upload bloqueado por segurança.");
         }
-        return okJson(
-          await hub.invokeChrome("upload_file", {
-            tabId,
-            ref,
-            selector: selector || (!ref ? "input[type='file']" : undefined),
-            files: resolvedFiles,
-          }),
-        );
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("upload_file", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_wait_for",
-    "Aguarda um texto, seletor CSS ou tempo fixo em ms na página.",
+    "Aguarda texto, seletor CSS ou tempo em ms na aba do Chrome.",
     {
       tabId: z.number().int().optional(),
       text: z.string().optional(),
       selector: z.string().optional(),
-      ms: z.number().int().min(100).max(15000).optional(),
-      timeoutMs: z.number().int().min(500).max(20000).optional().default(8000),
+      timeoutMs: z.number().int().min(100).max(30_000).optional(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("wait_for", params, (params.timeoutMs ?? 8000) + 5000));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("wait_for", params, (params.timeoutMs ?? 10_000) + 5_000));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_screenshot",
-    "Captura um screenshot da aba no Chrome e retorna a imagem real para a IA.",
+    "Captura screenshot JPEG compactado da aba do Chrome.",
     {
       tabId: z.number().int().optional(),
-      format: z.enum(["jpeg", "png"]).optional().default("jpeg"),
-      quality: z.number().int().min(20).max(100).optional().default(75),
+      fullPage: z.boolean().optional(),
     },
-    async ({ tabId, format, quality }) => {
+    async ({ tabId, fullPage }) => {
       try {
-        const res = await hub.invokeChrome<{ dataBase64: string; mimeType: string; url: string; title: string }>(
-          "screenshot",
-          { tabId, format, quality },
-        );
+        const res = await hub.invokeChrome<{ dataUrl: string; width: number; height: number }>("screenshot", {
+          tabId,
+          fullPage,
+          format: "jpeg",
+          quality: 70,
+        });
+        const commaIdx = res.dataUrl.indexOf(",");
+        const header = commaIdx >= 0 ? res.dataUrl.slice(0, commaIdx) : "";
+        const base64 = commaIdx >= 0 ? res.dataUrl.slice(commaIdx + 1) : res.dataUrl;
+        const mimeType = header.includes("image/png") ? "image/png" : "image/jpeg";
         return {
           content: [
-            { type: "text" as const, text: `Screenshot de "${res.title}" (${res.url})` },
-            { type: "image" as const, data: res.dataBase64, mimeType: res.mimeType },
+            { type: "text" as const, text: `Screenshot capturado (${res.width}x${res.height}).` },
+            { type: "image" as const, data: base64, mimeType },
           ],
         };
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_get_console_logs",
-    "Retorna logs e erros recentes do console da aba.",
-    {
-      tabId: z.number().int().optional(),
-      limit: z.number().int().min(1).max(200).optional().default(50),
-    },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("get_console_logs", params));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_get_network_requests",
-    "Retorna requisições de rede recentes e erros HTTP da aba.",
-    {
-      tabId: z.number().int().optional(),
-      failedOnly: z.boolean().optional().default(false),
-      limit: z.number().int().min(1).max(200).optional().default(50),
-    },
-    async (params) => {
-      try {
-        return okJson(await hub.invokeChrome("get_network_requests", params));
-      } catch (err) {
-        return errText(err);
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
     "chrome_evaluate_js",
-    "Executa uma expressão JavaScript na página (requer allowJsEval ativo).",
+    "Executa JavaScript na aba do Chrome (desativado por padrão; exige ativar 'Permitir JS' no painel do Jarvis).",
     {
       tabId: z.number().int().optional(),
       expression: z.string(),
     },
     async (params) => {
       try {
-        return okJson(await hub.invokeChrome("evaluate_js", params));
-      } catch (err) {
-        return errText(err);
+        return jsonContent(await hub.invokeChrome("evaluate_js", params));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );
 
   server.tool(
-    "chrome_list_media",
-    "Lista vídeos e streams capturados na aba via rede e DOM.",
-    { tabId: z.number().int().optional() },
-    async ({ tabId }) => {
-      try {
-        return okJson(await hub.invokeChrome("list_media", { tabId }));
-      } catch (err) {
-        return errText(err);
-      }
-    },
-  );
-
-  server.tool(
-    "chrome_download_media",
-    "Baixa um vídeo direto ou stream HLS sem DRM detectado em chrome_list_media.",
+    "chrome_diagnostics",
+    "Lê logs de console ou requisições de rede recentes da aba do Chrome.",
     {
-      url: z.string().url(),
-      audioUrl: z.string().url().optional(),
-      kind: z.enum(["direct", "hls", "dash"]).optional(),
-      filename: z.string().optional(),
-      referer: z.string().optional(),
-      outputDir: z.string().optional(),
+      tabId: z.number().int().optional(),
+      kind: z.enum(["console", "network"]),
+      limit: z.number().int().min(1).max(200).optional(),
     },
-    async (params) => {
+    async ({ tabId, kind, limit }) => {
       try {
-        return okJson(await media.download(params));
-      } catch (err) {
-        return errText(err);
+        const action = kind === "console" ? "get_console_logs" : "get_network_requests";
+        return jsonContent(await hub.invokeChrome(action, { tabId, limit: limit ?? 50 }));
+      } catch (e) {
+        return errorContent(e);
+      }
+    },
+  );
+
+  server.tool(
+    "chrome_media",
+    "Lista ou baixa mídia (vídeo/áudio/HLS) detectada na aba do Chrome.",
+    {
+      action: z.enum(["list", "download"]),
+      tabId: z.number().int().optional(),
+      mediaId: z.string().optional(),
+      url: z.string().optional(),
+      filename: z.string().optional(),
+    },
+    async ({ action, tabId, mediaId, url, filename }) => {
+      try {
+        if (action === "list") {
+          const items = await hub.invokeChrome<MediaItem[]>("list_media", { tabId });
+          return jsonContent({ count: items.length, items });
+        }
+        if (!url) throw new Error("Informe a URL da mídia para baixar.");
+        return jsonContent(await mediaService.download({ url, filename }));
+      } catch (e) {
+        return errorContent(e);
       }
     },
   );

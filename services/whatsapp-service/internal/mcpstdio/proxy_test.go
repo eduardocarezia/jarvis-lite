@@ -10,13 +10,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/eduardocarezia/jarvis-lite/services/whatsapp-service/internal/mcpstdio"
 )
 
-func TestMCPStdioProxyHandlesJSONAndSSE(t *testing.T) {
+func TestMCPStdioProxyHandlesJSONAndSSEWithAuth(t *testing.T) {
+	var sawBearer atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer test-secret-token-123456" {
+			sawBearer.Add(1)
+		}
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		method, _ := req["method"].(string)
@@ -44,6 +49,7 @@ func TestMCPStdioProxyHandlesJSONAndSSE(t *testing.T) {
 	var out bytes.Buffer
 	err := mcpstdio.Run(context.Background(), mcpstdio.Config{
 		EndpointURL: srv.URL,
+		AuthToken:   "test-secret-token-123456",
 		In:          strings.NewReader(input),
 		Out:         &out,
 	})
@@ -51,14 +57,19 @@ func TestMCPStdioProxyHandlesJSONAndSSE(t *testing.T) {
 		t.Fatalf("proxy run: %v", err)
 	}
 
+	if sawBearer.Load() != 3 {
+		t.Fatalf("expected Authorization Bearer on all 3 requests, got %d", sawBearer.Load())
+	}
+
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 output lines (notification suppressed), got %d: %q", len(lines), out.String())
 	}
-	if !strings.Contains(lines[0], `"protocolVersion":"2024-11-05"`) {
-		t.Fatalf("unexpected SSE parsed response: %s", lines[0])
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, `"protocolVersion":"2024-11-05"`) {
+		t.Fatalf("missing SSE parsed response in output: %s", joined)
 	}
-	if !strings.Contains(lines[1], `"tools":[]`) {
-		t.Fatalf("unexpected JSON response: %s", lines[1])
+	if !strings.Contains(joined, `"tools":[]`) {
+		t.Fatalf("missing JSON response in output: %s", joined)
 	}
 }

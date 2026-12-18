@@ -1,66 +1,46 @@
-# Jarvis Lite — Chrome + WhatsApp via MCP Local
+# Jarvis — Controle de PC em Segundo Plano, Chrome & WhatsApp via MCP (MIT)
 
-Versão enxuta, gratuita e open-source (MIT) do Jarvis criada pela **Automatiza AI** para conectar o seu **Google Chrome real** e o seu **WhatsApp local** em **qualquer IA que suporte MCP** (Antigravity, Claude Desktop, Claude Code, Cursor, Windsurf, Codex, etc.).
+Aplicativo local gratuito e open-source (**100% MIT + MPL-2.0**, zero AGPL, zero voz, zero assinatura, zero store) que conecta **Controle de PC em segundo plano**, **Google Chrome real (com Sidebar para mandar demandas ao seu harness)** e **WhatsApp local** a qualquer cliente de IA com suporte a **MCP** (Antigravity, Claude Desktop, Claude Code, Cursor, Windsurf, Codex, VS Code).
 
-- **100% local:** zero servidores externos, zero assinatura, zero API paga. Tudo fica salvo em `~/.jarvis-lite/`.
-- **Configuração simplíssima em 3 passos:**
-  1. **WhatsApp** — escaneie o QR Code (ou use o código por número). Suas conversas recentes sincronizam automaticamente para a IA ler na hora. O envio de mensagens começa **desativado (somente leitura)** e você libera ou bloqueia quando quiser com 1 clique.
-  2. **Google Chrome** — carregue a extensão `Jarvis Lite in Chrome` já preparada em `~/.jarvis-lite/chrome-extension/`. Funciona no seu Chrome real (com seus logins e cookies) e tem botão **Parar** na tela.
-  3. **Conectar na sua IA** — clique em **Configurar agora** ou copie a URL MCP universal (`http://127.0.0.1:47830/mcp`) / JSON `stdio`.
-- **Sem voz, sem harnesses, sem bloat:** apenas um servidor MCP local unificado com **30 ferramentas** (6 do WhatsApp + 24 do Chrome).
+## O que o Jarvis v1.1 entrega
 
----
+1. **Controle de PC em Segundo Plano (5 Camadas Off-Focus · macOS 13+ & Windows 10/11):**
+   - **Camada 0:** Protocolos diretos (`whatsmeow` no WhatsApp + Extensão Chrome MV3 em janela dedicada mantendo logins).
+   - **Camada 1:** Acessibilidade nativa (`AXUIElement` com `AXManualAccessibility` no macOS · `IUIAutomation8` real no Windows — zero `CreateDesktopW`/DPAPI).
+   - **Camada 2:** OCR offline nativo (`Apple Vision` pt-BR/en-US · `Windows.Media.Ocr`) + screenshots JPEG compactos com correção exata de Retina/DPI (`PerMonitorV2`).
+   - **Camada 3:** Verificação pós-ação (diff visual ROI) + memória de estratégia por app (`app-strategies.json`).
+   - **Camada 4 (Aprovação 1-Clique — Two-Phase Async MCP):** quando um app recusa controle em segundo plano, o Jarvis **nunca rouba seu foco silenciosamente** — acende o **Notch (macOS)** / **Jarvis Pill & Mini-TV (Windows)** pedindo 1 clique (*"Aprovar neste app por 15 min"* ou *"Só 1x"*).
+2. **Notch (macOS) + Bandeja/Pill (Windows) → Mini-TV PiP com Cursor Animado:**
+   - Clique no Notch ou no ícone da bandeja para abrir/fechar a **Mini-TV PiP** mostrando o stream ao vivo + **cursor animado do Jarvis** + botão **Parar Tudo** (atalho global `Cmd+Opt+Shift+Esc` / `Ctrl+Alt+Shift+Esc`).
+3. **Onboarding com Ícone Arrastável (macOS) + Instalação Guiada da Extensão Chrome pela Própria IA:**
+   - No macOS, ao clicar em *Liberar Acessibilidade* ou *Gravação de Tela*, abre os Ajustes + janela flutuante com **ícone nativo arrastável (`NSDraggingSession`)**.
+   - Após conectar sua IA em 1 clique, basta copiar o **Prompt Guiado**: sua própria IA usa o controle de PC do Jarvis para instalar a extensão no Chrome automaticamente (sem Chrome Web Store).
+4. **Sidebar no Chrome para Mandar Demandas ao seu Harness (`docs/HARNESS-BRIDGE-PROTOCOL.md`):**
+   - Scripts `.sh` (macOS/Linux) e `.ps1` (Windows) pré-formatados para **Claude Code**, **Codex CLI**, **Gemini CLI**, **OpenCode** e **Aider**.
+   - Protocolo aberto + prompt pronto para a própria IA criar bridges customizados para qualquer outro harness.
+5. **Protocolo de Gravação Compactada de Revisão via FFmpeg (`docs/RECORDING-PROTOCOL.md`):**
+   - Grava somente durante atividade real (`libx264 -crf 32`, `<= 960px`, ~0,5–1,5 MB/min) com linha do tempo clicável no painel e retenção automática (500 MB / 14 dias).
+6. **Segurança Local P0:**
+   - Escudo anti-CSWSH/CSRF (`Sec-Fetch-Site` + `Origin` + token local obrigatório em `/api/*`, `/ws/*`, `/ws/pip` e `/mcp`).
+   - Hard Denylist imutável bloqueando Terminais, PowerShell, Registro e cofres de senha + 22 bancos/carteiras BR pré-bloqueados no Chrome + `allowJsEval: false` + WhatsApp em modo leitura por padrão (`allowSend: false`).
 
-## Como usar
+## Arquitetura (`Frontend -> Backend -> Serviços`)
 
-### Opção 1 — App Desktop macOS & Windows (Zero-Terminal · Recomendado)
+- **Frontend:** `apps/desktop` (Tauri v2: Painel, Notch/Pill, Mini-TV PiP, Drag Guide, Job Object anti-órfãos) · `apps/panel` (Carbon & Emerald-Cyan) · `packages/extension` (Chrome MV3 + Sidebar + Botão Parar real)
+- **Backend:** `packages/server` (Gateway loopback `127.0.0.1:47830`, 26 tools MCP consolidadas, `DesktopControlService`, `HarnessBridgeService`, `SessionRecorderService`, `SecurityService`, `McpInstallerService`)
+- **Serviços:** `services/desktop-service/{macos,windows}` (Swift MIT + Rust MIT via UDS `0600` / Named Pipe) · `services/whatsapp-service` (Go + `whatsmeow` + `mcp-stdio` concorrente SSE)
 
-- **macOS:** baixe **`Jarvis-Lite-1.0.0-arm64.dmg`**, arraste **Jarvis Lite** para `Aplicativos` e abra.
-- **Windows:** baixe **`Jarvis-Lite-1.0.0-x64-setup.exe`** (ou o `.zip` portátil) e execute o instalador.
-- Não precisa instalar Node.js nem Go em nenhum dos dois sistemas — tudo já vem embutido.
-- Siga os 3 passos na tela (WhatsApp → Chrome → Conectar na sua IA). Ao fechar a janela, o Jarvis Lite fica na barra de menu / bandeja mantendo o MCP ativo.
-
-### Opção 2 — Kit `.zip` Zero-Terminal (macOS ou Windows)
-
-1. Baixe `jarvis-lite-kit-1.0.0-darwin-arm64.zip` (Mac) ou `jarvis-lite-kit-1.0.0-win32-x64.zip` (Windows).
-2. Coloque dentro da pasta do seu projeto na IA (Antigravity, Claude Code, Cursor, etc.) e peça: *"Extrai esse zip do Jarvis Lite, segue o INSTALADOR.md e abre o painel pra mim."* (Ou no Windows, dê duplo clique em `iniciar.bat`.)
-
-### Opção 3 — Rodar pelo código-fonte (Desenvolvimento)
+## Desenvolvimento local
 
 ```bash
 pnpm install
 pnpm build
+pnpm typecheck
+pnpm test
 pnpm start -- --open
 ```
 
-O painel abrirá em `http://127.0.0.1:47830` e o servidor MCP ficará disponível em `http://127.0.0.1:47830/mcp`.
+## Empacotamento (`.dmg` macOS & `.exe` Windows)
 
----
-
-## Ferramentas MCP incluídas (30)
-
-### WhatsApp (6 ferramentas)
-- `whatsapp_status` — estado da conexão, conta pareada, contagem de conversas/mensagens e status do toggle de envio
-- `whatsapp_list_chats` — lista conversas recentes (filtro por nome, grupos, diretas, não lidas)
-- `whatsapp_get_messages` — lê mensagens de qualquer conversa por `chatJid`, nome (`chat: "Maria"`) ou telefone
-- `whatsapp_search_messages` — busca textual em todas as mensagens sincronizadas localmente
-- `whatsapp_list_contacts` — lista contatos e grupos sincronizados
-- `whatsapp_send_message` — envia mensagem de texto (controlado pelo toggle **Permitir envio pelo MCP** no painel; bloqueado por padrão)
-
-### Google Chrome (24 ferramentas)
-- **Abas:** `chrome_list_tabs`, `chrome_get_active_tab`, `chrome_new_tab`, `chrome_close_tab`, `chrome_switch_tab`
-- **Navegação:** `chrome_navigate`, `chrome_go_back`, `chrome_go_forward`, `chrome_reload`, `chrome_wait_for`
-- **Leitura e ações:** `chrome_read_page`, `chrome_click`, `chrome_type`, `chrome_press_key`, `chrome_hover`, `chrome_scroll`, `chrome_select_option`, `chrome_upload_file`
-- **Inspeção e mídia:** `chrome_screenshot`, `chrome_get_console_logs`, `chrome_get_network_requests`, `chrome_evaluate_js`, `chrome_list_media`, `chrome_download_media`
-
----
-
-## Arquitetura (Frontend → Backend → Serviços)
-
-- **Frontend:** `apps/panel` (Painel Web em Carbon & Emerald-Cyan), `apps/desktop` (wrapper Tauri v2 leve com bandeja), `packages/extension` (Extensão Chrome MV3).
-- **Backend:** `packages/server` (Gateway HTTP/WS + Servidor MCP Streamable HTTP & stdio em `127.0.0.1:47830`).
-- **Serviços:** `services/whatsapp-service` (Go + SQLite puro + `whatsmeow` com `HistorySync` em `127.0.0.1:47831` e proxy nativo `mcp-stdio`) e `packages/shared`.
-
-## Licença
-
-[MIT](./LICENSE) © 2026 Eduardo Carezia / Automatiza AI (com atribuições de terceiros em [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)).
+- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.1.0-arm64.dmg`
+- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.1.0-x64-setup.exe` + `Jarvis-1.1.0-win64-portable.zip`

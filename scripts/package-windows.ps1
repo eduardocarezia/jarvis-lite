@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 # SPDX-License-Identifier: MIT
 #
-# Builds a 100% self-contained Windows x64 installer (NSIS .exe) + portable .zip for Jarvis Lite.
-# Zero Node.js and zero Go required on the end user's Windows PC!
+# Builds a 100% self-contained Windows x64 installer (NSIS .exe) + portable .zip for Jarvis.
+# Includes: Tauri v2 Jarvis.exe + desktop-service Rust helper + Go WhatsApp service + Node runtime + Chrome Extension + Panel.
 
 $ErrorActionPreference = "Stop"
 
@@ -14,11 +14,11 @@ $RuntimeStage = Join-Path $TauriDir "resources\runtime"
 $OutDir = Join-Path $RepoRoot "dist-release"
 
 $Pkg = Get-Content (Join-Path $RepoRoot "package.json") -Raw | ConvertFrom-Json
-$Version = if ($Pkg.version) { $Pkg.version } else { "1.0.0" }
+$Version = if ($Pkg.version) { $Pkg.version } else { "1.1.0" }
 
-Write-Host "[package-windows] Building Jarvis Lite v$Version (win32-x64)..."
+Write-Host "[package-windows] Building Jarvis v$Version (win32-x64)..."
 
-# 1. Build TS packages, Chrome extension, static Go WhatsApp binary (.exe), and standalone bundle
+# 1. Build TS packages, Chrome extension, static Go WhatsApp binary (.exe), Rust Windows desktop helper, and standalone bundle
 Write-Host "[package-windows] [1/4] Running pnpm build..."
 Push-Location $RepoRoot
 try {
@@ -28,7 +28,7 @@ try {
   Pop-Location
 }
 
-# 2. Stage self-contained runtime (including portable node.exe -> jarvis-lite-node.exe)
+# 2. Stage self-contained runtime
 Write-Host "[package-windows] [2/4] Staging self-contained Windows runtime into $RuntimeStage..."
 if (Test-Path $RuntimeStage) { Remove-Item $RuntimeStage -Recurse -Force }
 New-Item -ItemType Directory -Path $RuntimeStage -Force | Out-Null
@@ -36,20 +36,26 @@ New-Item -ItemType Directory -Path $RuntimeStage -Force | Out-Null
 Copy-Item (Join-Path $RepoRoot "packages\server\dist-bundle\server.mjs") (Join-Path $RuntimeStage "server.mjs")
 Copy-Item (Join-Path $RepoRoot "packages\server\dist-bundle\mcp-stdio.mjs") (Join-Path $RuntimeStage "mcp-stdio.mjs")
 Copy-Item (Join-Path $RepoRoot "services\whatsapp-service\bin\jarvis-lite-whatsapp.exe") (Join-Path $RuntimeStage "jarvis-lite-whatsapp.exe")
+Copy-Item (Join-Path $RepoRoot "services\desktop-service\windows\target\release\jarvis-desktop-windows.exe") (Join-Path $RuntimeStage "jarvis-desktop-windows.exe")
 Copy-Item (Join-Path $RepoRoot "apps\panel") (Join-Path $RuntimeStage "panel") -Recurse
 Copy-Item (Join-Path $RepoRoot "packages\extension\dist") (Join-Path $RuntimeStage "chrome-extension") -Recurse
 
-$NodeExe = if ($env:JARVIS_LITE_NODE_BIN -and (Test-Path $env:JARVIS_LITE_NODE_BIN)) {
+$NodeExe = if ($env:JARVIS_NODE_BIN -and (Test-Path $env:JARVIS_NODE_BIN)) {
+  $env:JARVIS_NODE_BIN
+} elseif ($env:JARVIS_LITE_NODE_BIN -and (Test-Path $env:JARVIS_LITE_NODE_BIN)) {
   $env:JARVIS_LITE_NODE_BIN
 } else {
   (Get-Command node).Source
 }
-Copy-Item $NodeExe (Join-Path $RuntimeStage "jarvis-lite-node.exe")
+Copy-Item $NodeExe (Join-Path $RuntimeStage "jarvis-node.exe")
 
-# Smoke-test bundled runtime version cleanly
-$BundledVer = & (Join-Path $RuntimeStage "jarvis-lite-node.exe") (Join-Path $RuntimeStage "server.mjs") --version
-if ($LASTEXITCODE -ne 0) { throw "Bundled runtime verification failed" }
-Write-Host "[package-windows]   Verified bundled runtime: $BundledVer"
+# Smoke-test bundled runtime & desktop helper cleanly
+$BundledVer = & (Join-Path $RuntimeStage "jarvis-node.exe") (Join-Path $RuntimeStage "server.mjs") --version
+if ($LASTEXITCODE -ne 0) { throw "Bundled server verification failed" }
+$DesktopVer = & (Join-Path $RuntimeStage "jarvis-desktop-windows.exe") --version
+if ($LASTEXITCODE -ne 0) { throw "Desktop helper verification failed" }
+Write-Host "[package-windows]   Verified bundled server:  $BundledVer"
+Write-Host "[package-windows]   Verified desktop helper:  $DesktopVer"
 
 # 3. Build Tauri v2 NSIS Windows installer with embedded runtime resources
 Write-Host "[package-windows] [3/4] Building Tauri v2 NSIS installer..."
@@ -82,17 +88,17 @@ $SetupExe = Get-ChildItem -Path $NsisDir -Filter "*-setup.exe" | Select-Object -
 if (-not $SetupExe) {
   throw "NSIS setup executable not found in $NsisDir"
 }
-$FinalSetup = Join-Path $OutDir "Jarvis-Lite-$Version-x64-setup.exe"
+$FinalSetup = Join-Path $OutDir "Jarvis-$Version-x64-setup.exe"
 Copy-Item $SetupExe.FullName $FinalSetup -Force
 
-# Also build portable Windows folder .zip (double-click Jarvis Lite.exe, zero install)
-$PortableStage = Join-Path $env:TEMP "jarvis-lite-portable-$Version"
+# Also build portable Windows folder .zip (double-click Jarvis.exe, zero install)
+$PortableStage = Join-Path $env:TEMP "jarvis-portable-$Version"
 if (Test-Path $PortableStage) { Remove-Item $PortableStage -Recurse -Force }
 New-Item -ItemType Directory -Path $PortableStage -Force | Out-Null
-Copy-Item (Join-Path $TauriDir "target\release\jarvis-lite.exe") (Join-Path $PortableStage "Jarvis Lite.exe")
+Copy-Item (Join-Path $TauriDir "target\release\jarvis.exe") (Join-Path $PortableStage "Jarvis.exe")
 Copy-Item $RuntimeStage (Join-Path $PortableStage "runtime") -Recurse
 
-$PortableZip = Join-Path $OutDir "Jarvis-Lite-$Version-win64-portable.zip"
+$PortableZip = Join-Path $OutDir "Jarvis-$Version-win64-portable.zip"
 if (Test-Path $PortableZip) { Remove-Item $PortableZip -Force }
 Compress-Archive -Path "$PortableStage\*" -DestinationPath $PortableZip -Force
 Remove-Item $PortableStage -Recurse -Force

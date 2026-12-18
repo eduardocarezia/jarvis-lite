@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Jarvis Lite in Chrome",
-  "version": "1.0.0",
-  "description": "Conecta seu Google Chrome real (logins, cookies e abas) a qualquer IA local via MCP no Jarvis Lite.",
+  "name": "Jarvis in Chrome",
+  "version": "1.1.0",
+  "description": "Conecta seu Google Chrome real (logins, abas e Sidebar de demandas) à sua IA local via MCP no Jarvis.",
   "permissions": [
     "sidePanel",
     "tabs",
@@ -23,7 +23,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Jarvis Lite in Chrome",
+    "default_title": "Jarvis in Chrome",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

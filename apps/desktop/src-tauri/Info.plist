@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>O Jarvis precisa de permissão de Acessibilidade para operar aplicativos em segundo plano sem interromper o seu trabalho.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>O Jarvis precisa de permissão de Gravação de Tela para exibir a Mini-TV PiP, reconhecer textos (OCR) e gravar o histórico compactado para sua revisão.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>O Jarvis usa Automação local para abrir e operar aplicativos nativos sem roubar o foco do seu trabalho.</string>
+  <key>NSAppSleepDisabled</key>
+  <true/>
+</dict>
+</plist>

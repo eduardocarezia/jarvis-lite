@@ -16,6 +16,8 @@
   let highlightEl: HTMLDivElement | null = null;
   let cursorEl: HTMLDivElement | null = null;
   let cursorTagEl: HTMLSpanElement | null = null;
+  let stopBarEl: HTMLDivElement | null = null;
+  let stopLabelEl: HTMLSpanElement | null = null;
 
   let isOverlayActive = false;
   let isHiddenForScreenshot = false;
@@ -241,21 +243,80 @@
         margin-left: 4px;
         margin-top: 15px;
         padding: 3px 9px;
-        border-radius: 3px;
-        background: rgba(7, 26, 28, 0.96);
-        border: 1.5px solid #78ffe2;
-        color: #78ffe2;
-        font-family: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+        border-radius: 6px;
+        background: rgba(7, 11, 14, 0.96);
+        border: 1.5px solid #4ADE80;
+        color: #5EEAD4;
+        font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 10.5px;
-        font-weight: 700;
+        font-weight: 600;
         line-height: 1.25;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
+        letter-spacing: 0.04em;
         white-space: nowrap;
-        max-width: 180px;
+        max-width: 190px;
         overflow: hidden;
         text-overflow: ellipsis;
-        box-shadow: 0 4px 16px rgba(120, 255, 226, 0.32);
+        box-shadow: 0 4px 16px rgba(74, 222, 128, 0.28);
+      }
+      .jarvis-stop-bar {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%) translateY(-14px);
+        opacity: 0;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 8px 6px 12px;
+        border-radius: 999px;
+        background: rgba(7, 11, 14, 0.92);
+        -webkit-backdrop-filter: blur(14px);
+        backdrop-filter: blur(14px);
+        border: 1px solid rgba(74, 222, 128, 0.42);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+        color: #F0F6FA;
+        font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 12px;
+        font-weight: 500;
+        transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .jarvis-stop-bar.visible {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+        pointer-events: auto;
+      }
+      .jarvis-stop-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #4ADE80;
+        box-shadow: 0 0 10px #4ADE80;
+        flex-shrink: 0;
+      }
+      .jarvis-stop-label {
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #F0F6FA;
+      }
+      .jarvis-stop-btn {
+        appearance: none;
+        border: 1px solid rgba(248, 113, 113, 0.5);
+        background: rgba(248, 113, 113, 0.18);
+        color: #F87171;
+        border-radius: 999px;
+        padding: 4px 12px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s ease, color 0.14s ease;
+      }
+      .jarvis-stop-btn:hover {
+        background: #F87171;
+        color: #070B0E;
       }
       .agy-ripple {
         position: fixed;
@@ -331,7 +392,31 @@
     cursorTagEl.textContent = "Jarvis";
     cursorEl.appendChild(cursorTagEl);
 
-    shadowRoot.append(style, borderEl, highlightEl, cursorEl);
+    // Real interactive "Parar" Kill-Switch pill directly on the controlled tab (GAP-08 / UX-03)
+    stopBarEl = document.createElement("div");
+    stopBarEl.className = "jarvis-stop-bar";
+    const stopDot = document.createElement("span");
+    stopDot.className = "jarvis-stop-dot";
+    stopLabelEl = document.createElement("span");
+    stopLabelEl.className = "jarvis-stop-label";
+    stopLabelEl.textContent = "Jarvis operando esta aba";
+    const stopBtn = document.createElement("button");
+    stopBtn.type = "button";
+    stopBtn.className = "jarvis-stop-btn";
+    stopBtn.textContent = "Parar";
+    stopBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setOverlayActive(false);
+      try {
+        chrome.runtime.sendMessage({ type: "jarvis_user_takeover", panicAll: true });
+      } catch {
+        // ignore
+      }
+    });
+    stopBarEl.append(stopDot, stopLabelEl, stopBtn);
+
+    shadowRoot.append(style, borderEl, highlightEl, cursorEl, stopBarEl);
     (document.documentElement || document.body).appendChild(host);
   }
 
@@ -566,6 +651,10 @@
       applyHostVisibility();
       if (!borderEl) return;
       borderEl.classList.add("active");
+      if (stopBarEl) {
+        if (stopLabelEl) stopLabelEl.textContent = label ? `Jarvis · ${label}` : "Jarvis operando esta aba";
+        stopBarEl.classList.add("visible");
+      }
 
       if (label === "Print ✓") {
         showCursorFeedback("Print ✓");
@@ -578,6 +667,7 @@
       clearPendingTimers();
       if (!hostEl) return;
       borderEl?.classList.remove("active");
+      stopBarEl?.classList.remove("visible");
       cursorEl?.classList.remove("visible", "clicking", "scrolling");
       highlightEl?.classList.remove("visible");
       // Remove any transient ripple or scroll trail nodes immediately

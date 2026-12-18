@@ -1,4 +1,4 @@
-name: Build & Release Jarvis Lite (macOS + Windows)
+name: Build & Release Jarvis (macOS + Windows)
 
 on:
   push:
@@ -36,10 +36,10 @@ jobs:
         run: .\scripts\package-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: jarvis-lite-windows
+          name: jarvis-windows
           path: |
-            dist-release/Jarvis-Lite-*.exe
-            dist-release/Jarvis-Lite-*-win64-portable.zip
+            dist-release/Jarvis-*.exe
+            dist-release/Jarvis-*-win64-portable.zip
             dist-release/jarvis-lite-kit-*-win32-x64.zip
 
   build-macos:
@@ -68,9 +68,9 @@ jobs:
       - run: bash scripts/package-macos-dmg.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: jarvis-lite-macos
+          name: jarvis-macos
           path: |
-            dist-release/Jarvis-Lite-*-arm64.dmg
+            dist-release/Jarvis-*-arm64.dmg
             dist-release/jarvis-lite-kit-*-darwin-arm64.zip
 
   publish-release:
@@ -81,11 +81,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: jarvis-lite-windows
+          name: jarvis-windows
           path: release
       - uses: actions/download-artifact@v4
         with:
-          name: jarvis-lite-macos
+          name: jarvis-macos
           path: release
       - name: Generate SHA256SUMS.txt
         run: |
@@ -96,16 +96,16 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Jarvis Lite ${{ github.ref_name }} (macOS + Windows)"
+          name: "Jarvis ${{ github.ref_name }} (macOS + Windows)"
           body: |
-            ## Jarvis Lite ${{ github.ref_name }}
+            ## Jarvis ${{ github.ref_name }}
 
-            Versão gratuita e open-source (MIT) do Jarvis para conectar **Google Chrome real + WhatsApp local** via **MCP universal (30 ferramentas)** em qualquer IA.
+            Controle de PC em segundo plano (5 camadas off-focus + aprovação 1-clique na Camada 4), Google Chrome com Sidebar de demandas pro seu harness, WhatsApp local e Gravação Compactada de Revisão via FFmpeg — tudo 100% local, open-source (MIT) via MCP (26 ferramentas).
 
             ### Downloads prontos (zero Node.js / zero Go)
-            - **Windows (Instalador):** `Jarvis-Lite-1.0.0-x64-setup.exe`
-            - **Windows (Portátil):** `Jarvis-Lite-1.0.0-win64-portable.zip`
-            - **macOS (Apple Silicon):** `Jarvis-Lite-1.0.0-arm64.dmg`
+            - **Windows (Instalador):** `Jarvis-*-x64-setup.exe`
+            - **Windows (Portátil):** `Jarvis-*-win64-portable.zip`
+            - **macOS (Apple Silicon):** `Jarvis-*-arm64.dmg`
             - **Kits `.zip` Zero-Terminal (Mac & Windows):** `jarvis-lite-kit-*.zip`
           files: |
             release/*

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jarvis Notch</title>
+  <style>
+    :root {
+      --bg: #070B0E;
+      --emerald: #4ADE80;
+      --mint: #5EEAD4;
+      --amber: #FBBF24;
+      --danger: #F87171;
+      --text: #F0F6FA;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 2px;
+    }
+    .notch {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 0 0 16px 16px;
+      background: rgba(7, 11, 14, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-top: none;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.2s ease, transform 0.18s ease, padding 0.18s ease;
+    }
+    .notch.pill-mode {
+      border-radius: 999px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      margin-top: 4px;
+    }
+    .notch:hover {
+      border-color: rgba(74, 222, 128, 0.55);
+    }
+    .notch.active {
+      border-color: rgba(74, 222, 128, 0.65);
+    }
+    .notch.approval {
+      border-color: rgba(251, 191, 36, 0.8);
+      background: rgba(18, 16, 8, 0.97);
+    }
+    .led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748B;
+      flex-shrink: 0;
+    }
+    .notch.active .led {
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    .notch.approval .led {
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
+      animation: pulse 0.9s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.7; }
+    }
+    .logo {
+      width: 15px;
+      height: 15px;
+      object-fit: contain;
+      filter: drop-shadow(0 0 6px rgba(74, 222, 128, 0.45));
+    }
+    .label {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tag {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      color: var(--mint);
+      opacity: 0.9;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div id="notch" class="notch" title="Clique para abrir a Mini-TV PiP do Jarvis">
+      <span class="led"></span>
+      <img class="logo" src="/assets/alien-logo.png" alt="Jarvis" />
+      <span id="label" class="label">Jarvis</span>
+      <span id="tag" class="tag">PiP</span>
+    </div>
+  </div>
+  <script>
+    const notchEl = document.getElementById("notch");
+    const labelEl = document.getElementById("label");
+    const tagEl = document.getElementById("tag");
+
+    if (navigator.userAgent.includes("Windows")) {
+      notchEl.classList.add("pill-mode");
+    }
+
+    function invokeTauri(cmd, args = {}) {
+      const inv = window.__TAURI__?.core?.invoke;
+      if (inv) return inv(cmd, args).catch(() => {});
+      return Promise.resolve();
+    }
+
+    notchEl.addEventListener("click", () => {
+      invokeTauri("toggle_pip_window");
+    });
+
+    notchEl.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      invokeTauri("show_main_window");
+    });
+
+    function connect() {
+      const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${wsProto}//${location.host}/ws/pip`);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.type === "pip_status") {
+            const hasApproval = Boolean(msg.pendingApproval);
+            notchEl.classList.toggle("active", Boolean(msg.active) && !hasApproval);
+            notchEl.classList.toggle("approval", hasApproval);
+            if (hasApproval) {
+              labelEl.textContent = `Aprovar: ${msg.pendingApproval.appName}`;
+              tagEl.textContent = "1 clique";
+              invokeTauri("show_pip_window");
+            } else if (msg.active) {
+              labelEl.textContent = msg.stepLabel || `Jarvis · ${msg.appName || "Ativo"}`;
+              tagEl.textContent = "AO VIVO";
+            } else if (msg.paused) {
+              labelEl.textContent = "Jarvis pausado";
+              tagEl.textContent = "II";
+            } else {
+              labelEl.textContent = "Jarvis";
+              tagEl.textContent = "PiP";
+            }
+          }
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connect, 2500);
+    }
+    connect();
+  </script>
+</body>
+</html>

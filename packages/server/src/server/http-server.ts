@@ -8,27 +8,38 @@ import { fileURLToPath, URL } from "node:url";
 import { WebSocketServer } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  JARVIS_LITE_VERSION,
+  JARVIS_PRODUCT_NAME,
+  JARVIS_VERSION,
   type BridgeHealthResponse,
   type LiteStatusSnapshot,
-  type McpClientTarget,
+  type McpClientId,
   type PermissionConfig,
+  type RecordingConfig,
 } from "@jarvis-lite/shared";
 import type { ChromeHubService } from "../services/chrome-hub.service.js";
+import type { DesktopControlService } from "../services/desktop-control.service.js";
+import type { HarnessBridgeService } from "../services/harness-bridge.service.js";
 import type { McpInstallerService } from "../services/mcp-installer.service.js";
 import { MediaDownloadService } from "../services/media-download.service.js";
 import { createJarvisLiteMcpServer } from "../services/mcp-tools.service.js";
 import type { PermissionService } from "../services/permission.service.js";
+import type { SessionRecorderService } from "../services/recording.service.js";
+import type { SecurityService } from "../services/security.service.js";
 import type { WhatsAppSupervisorService } from "../services/whatsapp-supervisor.service.js";
 
 export interface LiteServerOptions {
   host: string;
   port: number;
   hub: ChromeHubService;
+  desktop: DesktopControlService;
   permissions: PermissionService;
+  security: SecurityService;
   whatsapp: WhatsAppSupervisorService;
   installer: McpInstallerService;
+  harness: HarnessBridgeService;
+  recorder: SessionRecorderService;
   panelDir?: string;
+  onPanicAll?: () => Promise<void>;
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -40,30 +51,8 @@ const MIME_BY_EXT: Record<string, string> = {
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
   ".woff2": "font/woff2",
+  ".mp4": "video/mp4",
 };
-
-function isLoopbackHost(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return true;
-  const h = hostHeader.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  const bare = h.includes(":") ? h.split(":")[0] : h;
-  return bare === "127.0.0.1" || bare === "localhost" || bare === "::1";
-}
-
-function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
-  const origin = req.headers.origin;
-  if (
-    origin &&
-    (origin.startsWith("chrome-extension://") ||
-      origin.startsWith("http://127.0.0.1") ||
-      origin.startsWith("http://localhost") ||
-      origin.startsWith("tauri://") ||
-      origin.startsWith("http://tauri.localhost"))
-  ) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-  }
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Authorization");
-}
 
 async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
   const chunks: Buffer[] = [];
@@ -79,8 +68,8 @@ async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): 
   return JSON.parse(raw) as T;
 }
 
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
-  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+function sendJson(res: ServerResponse, statusCode: number, data: unknown, extraHeaders?: Record<string, string>): void {
+  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8", ...(extraHeaders ?? {}) });
   res.end(JSON.stringify(data));
 }
 
@@ -88,6 +77,7 @@ function resolvePanelDir(explicit?: string): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     explicit,
+    process.env.JARVIS_PANEL_DIR,
     process.env.JARVIS_LITE_PANEL_DIR,
     path.resolve(process.cwd(), "apps/panel"),
     path.resolve(here, "../../../../apps/panel"),
@@ -103,26 +93,68 @@ function resolvePanelDir(explicit?: string): string | null {
   return null;
 }
 
+function streamVideoWithRange(req: IncomingMessage, res: ServerResponse, filePath: string): void {
+  const stat = fs.statSync(filePath);
+  const total = stat.size;
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+    if (match) {
+      const start = Math.min(Number(match[1]), Math.max(0, total - 1));
+      const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+      res.writeHead(206, {
+        "Content-Range": `bytes ${start}-${end}/${total}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(end - start + 1),
+        "Content-Type": "video/mp4",
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+  }
+  res.writeHead(200, {
+    "Accept-Ranges": "bytes",
+    "Content-Length": String(total),
+    "Content-Type": "video/mp4",
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
 export function createLiteServer(opts: LiteServerOptions): {
   server: http.Server;
   wss: WebSocketServer;
   start: () => Promise<void>;
   stop: () => Promise<void>;
 } {
-  const { host, port, hub, permissions, whatsapp, installer } = opts;
+  const { host, port, hub, desktop, permissions, security, whatsapp, installer, harness, recorder, onPanicAll } = opts;
   const mediaService = new MediaDownloadService(hub);
   const panelDir = resolvePanelDir(opts.panelDir);
+
+  function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+    const origin = req.headers.origin;
+    if (origin && security.isAllowedOrigin(origin, port)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Authorization, X-Jarvis-Token");
+  }
 
   async function buildSnapshot(): Promise<LiteStatusSnapshot> {
     const waSnap = await whatsapp.refreshStatus();
     const recentChats = waSnap.running ? await whatsapp.listChats({ limit: 15 }).catch(() => []) : [];
     const stdio = installer.getStdioSpec();
     return {
-      version: JARVIS_LITE_VERSION,
+      version: JARVIS_VERSION,
+      productName: JARVIS_PRODUCT_NAME,
       mcpUrl: hub.getMcpUrl(),
       stdioCommand: stdio.command,
       stdioArgs: stdio.args,
       extensionDir: installer.getExtensionDir(),
+      bridgesDir: harness.getBridgesDir(),
+      bridgeProtocolPath: harness.getProtocolPath(),
+      setupPrompt: installer.buildGuidedSetupPrompt(harness.getBridgesDir(), harness.getProtocolPath()),
+      bridgeCreatorPrompt: harness.buildBridgeCreatorPrompt(),
       chrome: {
         connected: hub.isExtensionConnected(),
         paused: permissions.getConfig().paused,
@@ -132,18 +164,20 @@ export function createLiteServer(opts: LiteServerOptions): {
         permissions: permissions.getConfig(),
         actions: hub.getActionLogs(),
       },
+      desktop: desktop.getStatusSnapshot(),
       whatsapp: waSnap,
       recentChats,
       mcpClients: installer.listClients(),
+      connectedMcpClients: installer.getConnectedClients(),
+      harnessBridges: harness.listBridges(),
+      harnessRuns: harness.listRuns(),
+      recordings: recorder.getSnapshot(),
     };
   }
 
   const server = http.createServer(async (req, res) => {
-    if (!isLoopbackHost(req.headers.host)) {
-      sendJson(res, 403, { error: "Somente requisições locais (127.0.0.1 / localhost) são permitidas." });
-      return;
-    }
-
+    const url = new URL(req.url ?? "/", `http://${host}:${port}`);
+    const pathname = url.pathname;
     setCorsHeaders(req, res);
 
     if (req.method === "OPTIONS") {
@@ -152,15 +186,98 @@ export function createLiteServer(opts: LiteServerOptions): {
       return;
     }
 
-    const url = new URL(req.url ?? "/", `http://${host}:${port}`);
-    const pathname = url.pathname;
+    // Health endpoint is public on loopback only (no secrets exposed) for Tauri/splash boot probing
+    if (pathname === "/health" && req.method === "GET") {
+      const check = security.validateHttpRequest(req, url, port, { requireToken: false });
+      if (!check.ok) {
+        sendJson(res, check.status, { error: check.reason });
+        return;
+      }
+      const wa = whatsapp.getCachedSnapshot();
+      const health: BridgeHealthResponse = {
+        ok: true,
+        app: "jarvis",
+        version: JARVIS_VERSION,
+        pid: process.pid,
+        port,
+        extensionConnected: hub.isExtensionConnected(),
+        desktopServiceOnline: desktop.getStatusSnapshot().serviceOnline,
+        whatsappRunning: wa.running,
+        whatsappConnected: wa.connected,
+        whatsappAllowSend: wa.allowSend,
+        paused: permissions.getConfig().paused,
+        tabCount: hub.getCachedTabs().length,
+        mcpUrl: hub.getMcpUrl(),
+      };
+      sendJson(res, 200, health);
+      return;
+    }
+
+    // ---- Static Panel / Notch / PiP / Drag-Guide Web UI ----
+    // Issues HttpOnly SameSite=Strict session cookie on loopback page load so panel fetches work cleanly without exposing secrets cross-site!
+    const isProtectedEndpoint = pathname === "/mcp" || pathname === "/mcp/" || pathname.startsWith("/api/");
+    if (!isProtectedEndpoint && panelDir && req.method === "GET") {
+      const check = security.validateHttpRequest(req, url, port, { requireToken: false });
+      if (!check.ok) {
+        sendJson(res, check.status, { error: check.reason });
+        return;
+      }
+      const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      const resolved = path.resolve(panelDir, rel);
+      if (resolved.startsWith(path.resolve(panelDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        const ext = path.extname(resolved).toLowerCase();
+        const headers: Record<string, string> = {
+          "Content-Type": MIME_BY_EXT[ext] || "application/octet-stream",
+          "X-Frame-Options": "DENY",
+        };
+        if (ext === ".html") {
+          headers["Set-Cookie"] = `jarvis_session=${encodeURIComponent(security.getGatewayToken())}; HttpOnly; SameSite=Strict; Path=/`;
+        }
+        res.writeHead(200, headers);
+        fs.createReadStream(resolved).pipe(res);
+        return;
+      }
+    }
+
+    // ---- Strict Anti-CSWSH / Anti-CSRF / Token Auth Gate for /mcp and /api/* (GAP-01) ----
+    const gate = security.validateHttpRequest(req, url, port, {
+      requireToken: true,
+      requireJsonContentType: true,
+    });
+    if (!gate.ok) {
+      security.audit({
+        category: "security",
+        action: `http_blocked:${pathname}`,
+        allowed: false,
+        reason: gate.reason,
+        meta: { method: req.method, origin: req.headers.origin, fetchSite: req.headers["sec-fetch-site"] },
+      });
+      sendJson(res, gate.status, { ok: false, error: gate.reason });
+      return;
+    }
 
     try {
-      // ---- Unified Streamable HTTP MCP Endpoint (Chrome + WhatsApp = 30 tools) ----
+      // ---- Unified Streamable HTTP MCP Endpoint (26 tools: PC + WhatsApp + Chrome) ----
       if (pathname === "/mcp" || pathname === "/mcp/") {
         if (req.method === "POST") {
-          const body = await readJsonBody(req);
-          const mcpServer = createJarvisLiteMcpServer(hub, whatsapp, mediaService);
+          const body = await readJsonBody<Record<string, unknown>>(req);
+          // Track live client identity on MCP initialize so Panel shows "Conectado ao vivo ✓" (GAP-12)
+          if (body && body.method === "initialize" && body.params && typeof body.params === "object") {
+            const ci = (body.params as { clientInfo?: { name?: string; version?: string } }).clientInfo;
+            if (ci?.name) {
+              const clients = installer.recordLiveClient(ci.name, ci.version);
+              hub.broadcastPanelEvent({ type: "mcp_client_connected", clients });
+            }
+          }
+
+          const mcpServer = createJarvisLiteMcpServer({
+            hub,
+            desktop,
+            whatsapp,
+            mediaService,
+            installer,
+            security,
+          });
           const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
           res.on("close", () => {
             void transport.close();
@@ -175,34 +292,178 @@ export function createLiteServer(opts: LiteServerOptions): {
           res.end();
           return;
         }
-        sendJson(res, 405, {
-          jsonrpc: "2.0",
-          error: { code: -32000, message: "Endpoint MCP aceita requisições POST JSON-RPC 2.0." },
-          id: null,
+        sendJson(
+          res,
+          405,
+          {
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "Endpoint MCP aceita requisições POST JSON-RPC 2.0." },
+            id: null,
+          },
+          { Allow: "POST, DELETE, OPTIONS" },
+        );
+        return;
+      }
+
+      // ---- Unified Status ----
+      if (pathname === "/api/status" && req.method === "GET") {
+        sendJson(res, 200, await buildSnapshot());
+        return;
+      }
+
+      if (pathname === "/api/panic" && req.method === "POST") {
+        await desktop.panicAll();
+        harness.cancelAll();
+        const updated = permissions.setPaused(true);
+        hub.broadcastPermissions(updated);
+        await onPanicAll?.();
+        sendJson(res, 200, { ok: true, paused: true });
+        return;
+      }
+
+      // ---- Desktop PC Control, Permissions & Layer 4 Approvals ----
+      if (pathname === "/api/desktop/status" && req.method === "GET") {
+        sendJson(res, 200, desktop.getStatusSnapshot());
+        return;
+      }
+
+      if (pathname === "/api/desktop/permissions" && req.method === "GET") {
+        sendJson(res, 200, await desktop.refreshPermissions());
+        return;
+      }
+
+      if (pathname === "/api/desktop/permissions/open" && req.method === "POST") {
+        const body = await readJsonBody<{ pane?: "accessibility" | "screen_recording"; prompt?: boolean }>(req);
+        const pane = body.pane === "screen_recording" ? "screen_recording" : "accessibility";
+        const perms = await desktop.refreshPermissions({
+          openSettings: pane,
+          promptAccessibility: pane === "accessibility" && body.prompt !== false,
+          promptScreenRecording: pane === "screen_recording" && body.prompt !== false,
+        });
+        sendJson(res, 200, perms);
+        return;
+      }
+
+      if (pathname === "/api/desktop/permissions/reset" && req.method === "POST") {
+        const body = await readJsonBody<{ kind?: "accessibility" | "screen_recording" }>(req);
+        const kind = body.kind === "screen_recording" ? "screen_recording" : "accessibility";
+        const perms = await desktop.refreshPermissions({ resetKind: kind });
+        sendJson(res, 200, perms);
+        return;
+      }
+
+      if (pathname === "/api/desktop/windows" && req.method === "GET") {
+        const windows = await desktop.listWindows({ onScreenOnly: url.searchParams.get("onScreenOnly") === "true" });
+        sendJson(res, 200, { count: windows.length, windows });
+        return;
+      }
+
+      if (pathname === "/api/desktop/approval" && req.method === "POST") {
+        const body = await readJsonBody<{
+          approvalId?: string;
+          decision?: "approved_once" | "approved_lease" | "denied";
+        }>(req);
+        if (!body.approvalId || !body.decision) {
+          sendJson(res, 400, { error: "approvalId e decision são obrigatórios." });
+          return;
+        }
+        const resolved = desktop.resolveApproval(body.approvalId, body.decision);
+        if (!resolved) {
+          sendJson(res, 404, { error: "Aprovação não encontrada ou já expirada." });
+          return;
+        }
+        sendJson(res, 200, { ok: true, approval: resolved });
+        return;
+      }
+
+      // ---- Harness Bridges (Chrome Sidebar -> Local AI Harness) ----
+      if (pathname === "/api/harness/bridges" && req.method === "GET") {
+        sendJson(res, 200, {
+          bridgesDir: harness.getBridgesDir(),
+          protocolPath: harness.getProtocolPath(),
+          bridgeCreatorPrompt: harness.buildBridgeCreatorPrompt(),
+          bridges: harness.listBridges(),
+          runs: harness.listRuns(),
         });
         return;
       }
 
-      // ---- Health & Unified Status ----
-      if (pathname === "/health" && req.method === "GET") {
-        const wa = whatsapp.getCachedSnapshot();
-        const health: BridgeHealthResponse = {
-          ok: true,
-          version: JARVIS_LITE_VERSION,
-          extensionConnected: hub.isExtensionConnected(),
-          whatsappRunning: wa.running,
-          whatsappConnected: wa.connected,
-          whatsappAllowSend: wa.allowSend,
-          paused: permissions.getConfig().paused,
-          tabCount: hub.getCachedTabs().length,
-          mcpUrl: hub.getMcpUrl(),
-        };
-        sendJson(res, 200, health);
+      if (pathname === "/api/harness/run" && req.method === "POST") {
+        const body = await readJsonBody<{
+          bridgeId?: string;
+          prompt?: string;
+          includeTabContext?: boolean;
+          tabContext?: { tabId?: number; url?: string; title?: string; textExcerpt?: string };
+        }>(req);
+        if (!body.bridgeId || !body.prompt) {
+          sendJson(res, 400, { error: "bridgeId e prompt são obrigatórios." });
+          return;
+        }
+        const run = harness.startRun({
+          bridgeId: body.bridgeId,
+          prompt: body.prompt,
+          includeTabContext: body.includeTabContext,
+          tabContext: body.tabContext,
+        });
+        sendJson(res, 200, { ok: true, run });
         return;
       }
 
-      if (pathname === "/api/status" && req.method === "GET") {
-        sendJson(res, 200, await buildSnapshot());
+      if (pathname === "/api/harness/cancel" && req.method === "POST") {
+        const body = await readJsonBody<{ runId?: string }>(req);
+        const ok = body.runId ? harness.cancelRun(body.runId) : false;
+        sendJson(res, 200, { ok });
+        return;
+      }
+
+      if (pathname === "/api/harness/reveal-bridges" && req.method === "POST") {
+        const ok = await installer.revealFolder(harness.getBridgesDir());
+        sendJson(res, 200, { ok, bridgesDir: harness.getBridgesDir() });
+        return;
+      }
+
+      // ---- Compact FFmpeg Session Recordings (Review Protocol) ----
+      if (pathname === "/api/recordings" && req.method === "GET") {
+        sendJson(res, 200, recorder.getSnapshot());
+        return;
+      }
+
+      if (pathname === "/api/recordings/config" && req.method === "PUT") {
+        const patch = await readJsonBody<Partial<RecordingConfig>>(req);
+        sendJson(res, 200, recorder.updateConfig(patch));
+        return;
+      }
+
+      if (pathname === "/api/recordings/finalize" && req.method === "POST") {
+        const session = await recorder.finalizeActiveSession();
+        sendJson(res, 200, { ok: true, session, recordings: recorder.getSnapshot() });
+        return;
+      }
+
+      const recTimelineMatch = /^\/api\/recordings\/([^/]+)\/timeline$/.exec(pathname);
+      if (recTimelineMatch && req.method === "GET") {
+        const id = decodeURIComponent(recTimelineMatch[1]!);
+        sendJson(res, 200, { sessionId: id, entries: recorder.getTimeline(id) });
+        return;
+      }
+
+      const recVideoMatch = /^\/api\/recordings\/([^/]+)\/video$/.exec(pathname);
+      if (recVideoMatch && req.method === "GET") {
+        const id = decodeURIComponent(recVideoMatch[1]!);
+        const videoPath = recorder.getVideoPath(id);
+        if (!videoPath) {
+          sendJson(res, 404, { error: "Vídeo da sessão não encontrado." });
+          return;
+        }
+        streamVideoWithRange(req, res, videoPath);
+        return;
+      }
+
+      const recDeleteMatch = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
+      if (recDeleteMatch && req.method === "DELETE") {
+        const id = decodeURIComponent(recDeleteMatch[1]!);
+        const ok = recorder.deleteSession(id);
+        sendJson(res, ok ? 200 : 404, { ok });
         return;
       }
 
@@ -241,7 +502,7 @@ export function createLiteServer(opts: LiteServerOptions): {
 
       if (pathname === "/api/chrome/open-extensions" && req.method === "POST") {
         const opened = await installer.openChromeExtensions();
-        sendJson(res, 200, { ok: opened, extensionDir: installer.getExtensionDir() });
+        sendJson(res, 200, { ...opened, extensionDir: installer.getExtensionDir() });
         return;
       }
 
@@ -311,12 +572,13 @@ export function createLiteServer(opts: LiteServerOptions): {
           stdioCommand: stdio.command,
           stdioArgs: stdio.args,
           clients: installer.listClients(),
+          connectedClients: installer.getConnectedClients(),
         });
         return;
       }
 
       if (pathname === "/api/mcp/configure" && req.method === "POST") {
-        const body = await readJsonBody<{ clientId?: McpClientTarget["id"] }>(req);
+        const body = await readJsonBody<{ clientId?: McpClientId }>(req);
         if (!body.clientId) {
           sendJson(res, 400, { error: "clientId é obrigatório." });
           return;
@@ -324,18 +586,6 @@ export function createLiteServer(opts: LiteServerOptions): {
         const result = installer.configureClient(body.clientId);
         sendJson(res, 200, { ...result, clients: installer.listClients() });
         return;
-      }
-
-      // ---- Static Panel Web UI (Frontend) ----
-      if (panelDir && req.method === "GET") {
-        const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-        const resolved = path.resolve(panelDir, rel);
-        if (resolved.startsWith(path.resolve(panelDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          const ext = path.extname(resolved).toLowerCase();
-          res.writeHead(200, { "Content-Type": MIME_BY_EXT[ext] || "application/octet-stream" });
-          fs.createReadStream(resolved).pipe(res);
-          return;
-        }
       }
 
       sendJson(res, 404, { error: "Endpoint não encontrado." });
@@ -352,10 +602,32 @@ export function createLiteServer(opts: LiteServerOptions): {
 
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
-    if (url.pathname === "/ws/extension" || url.pathname === "/ws/panel" || url.pathname === "/ws/sidepanel") {
+    // Anti-CSWSH mandatory check on EVERY WebSocket upgrade (GAP-01)!
+    const wsGate = security.validateWebSocketUpgrade(req, url, port);
+    if (!wsGate.ok) {
+      security.audit({
+        category: "security",
+        action: `ws_blocked:${url.pathname}`,
+        allowed: false,
+        reason: wsGate.reason,
+        meta: { origin: req.headers.origin, fetchSite: req.headers["sec-fetch-site"] },
+      });
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+
+    if (
+      url.pathname === "/ws/extension" ||
+      url.pathname === "/ws/panel" ||
+      url.pathname === "/ws/sidepanel" ||
+      url.pathname === "/ws/pip"
+    ) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         if (url.pathname === "/ws/extension") {
           hub.attachExtensionSocket(ws);
+        } else if (url.pathname === "/ws/pip") {
+          desktop.attachPipSocket(ws);
         } else {
           hub.attachPanelSocket(ws);
         }
@@ -366,6 +638,8 @@ export function createLiteServer(opts: LiteServerOptions): {
   });
 
   const pingInterval = setInterval(() => {
+    // Protocol ping for panel/pip sockets + JSON application ping for Chrome MV3 Service Worker keepalive (GAP-19)
+    hub.sendKeepalivePing();
     for (const client of wss.clients) {
       if (client.readyState === 1) client.ping();
     }

@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-export const JARVIS_LITE_VERSION = "1.0.0";
+export const JARVIS_VERSION = "1.1.0";
+export const JARVIS_LITE_VERSION = JARVIS_VERSION;
+export const JARVIS_PRODUCT_NAME = "Jarvis";
 export const DEFAULT_BRIDGE_HOST = "127.0.0.1";
 export const DEFAULT_BRIDGE_PORT = 47830;
+export const DEFAULT_BRIDGE_PORT_RANGE: readonly [number, number] = [47830, 47839];
 export const DEFAULT_WHATSAPP_PORT = 47831;
-export const BRIDGE_PROTOCOL_VERSION = 1;
+export const BRIDGE_PROTOCOL_VERSION = 2;
 export const WHATSAPP_AUTH_HEADER = "X-Jarvis-Lite-Token";
+export const GATEWAY_AUTH_HEADER = "X-Jarvis-Token";
 
 // ---- Chrome Types ----
 
@@ -18,6 +22,7 @@ export interface TabInfo {
   active: boolean;
   favIconUrl?: string;
   status?: string;
+  managedByJarvis?: boolean;
 }
 
 export interface InteractiveElement {
@@ -118,7 +123,8 @@ export type ChromeActionName =
   | "get_network_requests"
   | "list_media"
   | "download_media"
-  | "set_agent_active";
+  | "set_agent_active"
+  | "ensure_jarvis_window";
 
 export interface RpcRequest {
   type: "rpc_request";
@@ -152,6 +158,30 @@ export interface ExtensionPausedMessage {
   paused: boolean;
   tabId?: number;
   reason?: string;
+  panicAll?: boolean;
+}
+
+export interface SidebarRunHarnessMessage {
+  type: "sidebar_run_harness";
+  requestId: string;
+  bridgeId: string;
+  prompt: string;
+  includeTabContext?: boolean;
+  tabContext?: {
+    tabId?: number;
+    url?: string;
+    title?: string;
+    textExcerpt?: string;
+  };
+}
+
+export interface SidebarCancelHarnessMessage {
+  type: "sidebar_cancel_harness";
+  runId: string;
+}
+
+export interface SidebarListBridgesMessage {
+  type: "sidebar_list_bridges";
 }
 
 export type ExtensionToBridgeMessage =
@@ -159,12 +189,19 @@ export type ExtensionToBridgeMessage =
   | ExtensionTabsUpdatedMessage
   | ExtensionPausedMessage
   | RpcResponse
+  | SidebarRunHarnessMessage
+  | SidebarCancelHarnessMessage
+  | SidebarListBridgesMessage
   | { type: "pong"; ts: number };
 
 export type BridgeToExtensionMessage =
   | RpcRequest
   | { type: "ping"; ts: number }
-  | { type: "bridge_ready"; protocolVersion: number; mcpUrl: string };
+  | { type: "bridge_ready"; protocolVersion: number; mcpUrl: string }
+  | { type: "harness_bridges"; bridges: HarnessBridgeDescriptor[]; activeRuns: HarnessRunRecord[] }
+  | { type: "harness_started"; run: HarnessRunRecord }
+  | { type: "harness_chunk"; runId: string; stream: "stdout" | "stderr"; chunk: string }
+  | { type: "harness_done"; run: HarnessRunRecord };
 
 export type PermissionMode = "allow_all" | "allowlist_only";
 
@@ -173,16 +210,19 @@ export interface PermissionConfig {
   allowlist: string[];
   denylist: string[];
   allowJsEval: boolean;
+  allowDesktopControl: boolean;
   paused: boolean;
 }
 
 export interface ActionLogEntry {
   id: string;
   timestamp: number;
-  action: ChromeActionName;
+  source?: "chrome" | "desktop" | "whatsapp" | "harness";
+  action: string;
   tabId?: number;
+  windowId?: string;
   summary: string;
-  status: "running" | "done" | "error" | "blocked";
+  status: "running" | "done" | "error" | "blocked" | "awaiting_approval";
   durationMs?: number;
   error?: string;
 }
@@ -192,6 +232,235 @@ export interface ActiveAgentTabInfo {
   title?: string;
   url?: string;
   label: string;
+}
+
+// ---- Desktop Control & 5-Layer Off-Focus Types ----
+
+export type DesktopPermissionState = "granted" | "denied" | "not_determined" | "not_required" | "unknown";
+
+export interface DesktopPermissionsSnapshot {
+  platform: "darwin" | "win32" | "linux";
+  serviceOnline: boolean;
+  accessibility: DesktopPermissionState;
+  screenRecording: DesktopPermissionState;
+  isTranslocated?: boolean;
+  appBundlePath?: string;
+  isElevatedProcess?: boolean;
+  sessionLocked?: boolean;
+  ocrEngine: string;
+  captureBackend: string;
+  checkedAt: string;
+}
+
+export type DesktopAppClass = "web_chrome" | "whatsapp" | "native_doc" | "desktop_isolated";
+
+export type DesktopLayerUsed = "protocol" | "accessibility" | "ocr_vision" | "cooperative_foreground";
+
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DesktopWindowInfo {
+  windowId: string;
+  pid: number;
+  appName: string;
+  appId: string;
+  title: string;
+  bounds: NormalizedRect;
+  scaleFactor: number;
+  isMinimized: boolean;
+  isElevated?: boolean;
+  managedByJarvis: boolean;
+  appClass: DesktopAppClass;
+}
+
+export interface DesktopUiNode {
+  ref: string;
+  role: string;
+  name: string;
+  value?: string;
+  enabled: boolean;
+  boundsNorm: NormalizedRect;
+  actions: string[];
+}
+
+export interface DesktopOcrBlock {
+  text: string;
+  confidence: number;
+  boundsNorm: NormalizedRect;
+}
+
+export interface DesktopScreenshotResult {
+  windowId: string;
+  appName: string;
+  title: string;
+  width: number;
+  height: number;
+  captureBoundsPoints: NormalizedRect;
+  effectiveScaleX: number;
+  effectiveScaleY: number;
+  mimeType: "image/jpeg" | "image/webp" | "image/png";
+  dataBase64: string;
+  ocrBlocks?: DesktopOcrBlock[];
+  capturedAt: string;
+}
+
+export type DesktopApprovalStatus = "pending" | "approved_once" | "approved_lease" | "denied" | "expired";
+
+export interface DesktopApprovalRequest {
+  approvalId: string;
+  kind: "layer4_focus" | "taint_step_up" | "file_upload";
+  appKey: string;
+  appName: string;
+  pid?: number;
+  windowId?: string;
+  actionSummary: string;
+  reason: string;
+  createdAt: number;
+  expiresAt: number;
+  status: DesktopApprovalStatus;
+}
+
+export interface DesktopAppLease {
+  appKey: string;
+  appName: string;
+  grantedAt: number;
+  expiresAt: number;
+}
+
+export interface DesktopStatusSnapshot {
+  enabled: boolean;
+  serviceOnline: boolean;
+  active: boolean;
+  activeAppName?: string;
+  activeWindowTitle?: string;
+  activeStepLabel?: string;
+  permissions: DesktopPermissionsSnapshot;
+  managedWindowCount: number;
+  pendingApproval: DesktopApprovalRequest | null;
+  activeLeases: DesktopAppLease[];
+}
+
+// ---- PiP Live Stream & Virtual Cursor ----
+
+export type PipCursorState = "idle" | "moving" | "click" | "double_click" | "type" | "scroll" | "waiting_approval";
+
+export type PipStreamEvent =
+  | {
+      type: "pip_status";
+      active: boolean;
+      paused: boolean;
+      source?: "desktop" | "chrome";
+      appName?: string;
+      windowTitle?: string;
+      stepLabel: string;
+      pendingApproval: DesktopApprovalRequest | null;
+      activeLeases: DesktopAppLease[];
+    }
+  | {
+      type: "pip_frame";
+      source: "desktop" | "chrome";
+      appName: string;
+      windowTitle: string;
+      width: number;
+      height: number;
+      mimeType: "image/jpeg" | "image/webp" | "image/png";
+      dataBase64: string;
+      stepLabel: string;
+      ts: number;
+    }
+  | {
+      type: "pip_cursor";
+      xNorm: number;
+      yNorm: number;
+      state: PipCursorState;
+      label: string;
+      targetRectNorm?: NormalizedRect;
+      ts: number;
+    };
+
+// ---- Harness Bridges (Chrome Sidebar -> Local AI Harness) ----
+
+export interface HarnessBridgeDescriptor {
+  id: string;
+  name: string;
+  kind: "preset" | "custom";
+  description: string;
+  scriptPath: string;
+  cliCommand?: string;
+  available: boolean;
+  platforms: Array<"darwin" | "win32" | "linux">;
+}
+
+export type HarnessRunStatus = "running" | "done" | "error" | "cancelled";
+
+export interface HarnessRunRecord {
+  runId: string;
+  bridgeId: string;
+  bridgeName: string;
+  prompt: string;
+  includeTabContext: boolean;
+  tabUrl?: string;
+  tabTitle?: string;
+  status: HarnessRunStatus;
+  output: string;
+  startedAt: number;
+  finishedAt?: number;
+  exitCode?: number | null;
+  error?: string;
+}
+
+// ---- Session Recording Protocol (FFmpeg Compact Review) ----
+
+export interface RecordingConfig {
+  enabled: boolean;
+  maxTotalMb: number;
+  retentionDays: number;
+  maxWidth: number;
+  crf: number;
+  fps: number;
+}
+
+export interface RecordingTimelineEntry {
+  tMs: number;
+  ts: string;
+  source: "desktop" | "chrome" | "whatsapp" | "harness";
+  appName?: string;
+  action: string;
+  summary: string;
+  status: "running" | "done" | "error" | "blocked" | "awaiting_approval";
+  xNorm?: number;
+  yNorm?: number;
+  cursorState?: PipCursorState;
+  error?: string;
+}
+
+export interface RecordingSessionSummary {
+  sessionId: string;
+  startedAt: string;
+  endedAt?: string;
+  durationMs: number;
+  status: "recording" | "finalizing" | "ready" | "error";
+  actionCount: number;
+  frameCount: number;
+  appsUsed: string[];
+  hasVideo: boolean;
+  videoUrl?: string;
+  videoBytes: number;
+  codec: string;
+  ffmpegAvailable: boolean;
+  dirPath: string;
+}
+
+export interface RecordingsSnapshot {
+  config: RecordingConfig;
+  ffmpegAvailable: boolean;
+  activeSessionId: string | null;
+  totalBytes: number;
+  sessions: RecordingSessionSummary[];
 }
 
 // ---- WhatsApp Types ----
@@ -275,23 +544,46 @@ export interface WhatsAppStatusSnapshot {
   error?: string;
 }
 
-// ---- Unified Jarvis Lite Status & Panel Events ----
+// ---- Unified Jarvis Status & Panel Events ----
+
+export type McpClientId =
+  | "antigravity"
+  | "claude_desktop"
+  | "claude_code"
+  | "cursor"
+  | "windsurf"
+  | "codex"
+  | "vscode";
 
 export interface McpClientTarget {
-  id: "claude_desktop" | "claude_code" | "cursor" | "antigravity" | "windsurf" | "codex";
+  id: McpClientId;
   name: string;
   transport: "http" | "stdio";
   configPath: string;
   detected: boolean;
   configured: boolean;
+  liveConnected?: boolean;
+  lastSeenAt?: string;
+  note?: string;
+}
+
+export interface ConnectedMcpClientInfo {
+  clientName: string;
+  clientVersion?: string;
+  lastSeenAt: string;
 }
 
 export interface LiteStatusSnapshot {
   version: string;
+  productName: string;
   mcpUrl: string;
   stdioCommand: string;
   stdioArgs: string[];
   extensionDir: string;
+  bridgesDir: string;
+  bridgeProtocolPath: string;
+  setupPrompt: string;
+  bridgeCreatorPrompt: string;
   chrome: {
     connected: boolean;
     paused: boolean;
@@ -301,9 +593,14 @@ export interface LiteStatusSnapshot {
     permissions: PermissionConfig;
     actions: ActionLogEntry[];
   };
+  desktop: DesktopStatusSnapshot;
   whatsapp: WhatsAppStatusSnapshot;
   recentChats: WhatsAppChat[];
   mcpClients: McpClientTarget[];
+  connectedMcpClients: ConnectedMcpClientInfo[];
+  harnessBridges: HarnessBridgeDescriptor[];
+  harnessRuns: HarnessRunRecord[];
+  recordings: RecordingsSnapshot;
 }
 
 export type PanelStreamEvent =
@@ -318,12 +615,20 @@ export type PanelStreamEvent =
     }
   | { type: "action_log"; entry: ActionLogEntry }
   | { type: "permissions_updated"; config: PermissionConfig }
-  | { type: "whatsapp_updated"; whatsapp: WhatsAppStatusSnapshot; recentChats?: WhatsAppChat[] };
+  | { type: "whatsapp_updated"; whatsapp: WhatsAppStatusSnapshot; recentChats?: WhatsAppChat[] }
+  | { type: "desktop_updated"; desktop: DesktopStatusSnapshot }
+  | { type: "harness_updated"; bridges: HarnessBridgeDescriptor[]; runs: HarnessRunRecord[] }
+  | { type: "recordings_updated"; recordings: RecordingsSnapshot }
+  | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] };
 
 export interface BridgeHealthResponse {
   ok: boolean;
+  app: "jarvis";
   version: string;
+  pid: number;
+  port: number;
   extensionConnected: boolean;
+  desktopServiceOnline: boolean;
   whatsappRunning: boolean;
   whatsappConnected: boolean;
   whatsappAllowSend: boolean;

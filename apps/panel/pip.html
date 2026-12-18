@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini-TV Jarvis</title>
+  <style>
+    :root {
+      --bg: #070B0E;
+      --surface: #0E1419;
+      --hairline: rgba(255, 255, 255, 0.1);
+      --text: #F0F6FA;
+      --muted: #94A3B8;
+      --emerald: #4ADE80;
+      --mint: #5EEAD4;
+      --amber: #FBBF24;
+      --danger: #F87171;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      color: var(--text);
+      font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    .card {
+      width: 100%;
+      height: 100%;
+      background: rgba(7, 11, 14, 0.96);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 11px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--hairline);
+      -webkit-app-region: drag;
+      cursor: move;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748B;
+      flex-shrink: 0;
+    }
+    .dot.live {
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+    .title {
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .header-btns {
+      display: flex;
+      gap: 5px;
+      -webkit-app-region: no-drag;
+    }
+    .icon-btn {
+      appearance: none;
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--muted);
+      border-radius: 6px;
+      font-size: 11px;
+      padding: 3px 7px;
+      cursor: pointer;
+    }
+    .icon-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.25); }
+
+    .stage {
+      position: relative;
+      flex: 1;
+      background: #040709;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .standby {
+      text-align: center;
+      padding: 16px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .standby strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+
+    /* Animated Virtual Jarvis Cursor overlay inside PiP */
+    .j-cursor {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      pointer-events: none;
+      opacity: 0;
+      transform: translate(-3px, -3px);
+      transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+      display: flex;
+      align-items: flex-start;
+      filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.85));
+      z-index: 5;
+    }
+    .j-cursor.visible { opacity: 1; }
+    .j-cursor.clicking svg { transform: scale(0.76); }
+    .j-cursor svg { width: 22px; height: 22px; transition: transform 0.11s ease; }
+    .j-tag {
+      margin-left: 3px;
+      margin-top: 12px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(7, 11, 14, 0.94);
+      border: 1px solid var(--emerald);
+      color: var(--mint);
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 9.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ripple {
+      position: absolute;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid var(--emerald);
+      background: rgba(74, 222, 128, 0.28);
+      transform: translate(-50%, -50%) scale(0.2);
+      animation: pipRipple 0.52s ease-out forwards;
+      pointer-events: none;
+      z-index: 4;
+    }
+    @keyframes pipRipple {
+      0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0.95; }
+      100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+    }
+
+    .step-overlay {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 8px;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: rgba(7, 11, 14, 0.86);
+      border: 1px solid var(--hairline);
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10.5px;
+      color: var(--mint);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      z-index: 6;
+    }
+
+    /* Layer 4 1-Click Approval Banner (Item 2) */
+    .approval-box {
+      padding: 10px 11px;
+      background: rgba(251, 191, 36, 0.11);
+      border-top: 1px solid rgba(251, 191, 36, 0.45);
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .approval-box.visible { display: flex; }
+    .approval-text { font-size: 11.5px; color: #FDE68A; line-height: 1.35; }
+    .approval-btns { display: flex; gap: 6px; }
+    .btn-approve {
+      flex: 1;
+      border: none;
+      border-radius: 7px;
+      background: var(--emerald);
+      color: #070B0E;
+      font-weight: 600;
+      font-size: 11.5px;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .btn-once {
+      border: 1px solid var(--hairline);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 11px;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .btn-deny {
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      border-radius: 7px;
+      background: rgba(248, 113, 113, 0.14);
+      color: var(--danger);
+      font-size: 11px;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      background: var(--surface);
+      border-top: 1px solid var(--hairline);
+    }
+    .btn-panic {
+      border: 1px solid rgba(248, 113, 113, 0.5);
+      background: rgba(248, 113, 113, 0.16);
+      color: var(--danger);
+      border-radius: 7px;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-panic:hover { background: var(--danger); color: #070B0E; }
+    .btn-panel {
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--text);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header" data-tauri-drag-region>
+      <div class="header-left">
+        <span id="dot" class="dot"></span>
+        <span id="title" class="title">Mini-TV Jarvis</span>
+      </div>
+      <div class="header-btns">
+        <button id="btn-panel" class="icon-btn" type="button">Painel</button>
+        <button id="btn-close" class="icon-btn" type="button" title="Fechar Mini-TV">✕</button>
+      </div>
+    </div>
+
+    <div id="stage" class="stage">
+      <img id="frame" style="display:none" alt="Tela controlada pelo Jarvis" />
+      <div id="standby" class="standby">
+        <strong>Mini-TV pronta</strong>
+        Assim que sua IA operar um app ou aba, o cursor do Jarvis aparece aqui ao vivo sem atrapalhar seu trabalho.
+      </div>
+      <div id="cursor" class="j-cursor">
+        <svg viewBox="0 0 28 28" fill="none">
+          <path d="M4 3L23.5 11.8L14.8 14.8L11.4 24L4 3Z" fill="#4ADE80" stroke="#070B0E" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        <span id="cursor-tag" class="j-tag">Jarvis</span>
+      </div>
+      <div id="step" class="step-overlay">Pronto · aguardando ação da IA</div>
+    </div>
+
+    <div id="approval-box" class="approval-box">
+      <div id="approval-text" class="approval-text"></div>
+      <div class="approval-btns">
+        <button id="btn-approve-lease" class="btn-approve" type="button">Aprovar neste app (15m)</button>
+        <button id="btn-approve-once" class="btn-once" type="button">Só 1x</button>
+        <button id="btn-deny" class="btn-deny" type="button">Recusar</button>
+      </div>
+    </div>
+
+    <div class="footer">
+      <button id="btn-open-main" class="btn-panel" type="button">Abrir Painel</button>
+      <button id="btn-panic" class="btn-panic" type="button">Parar Tudo</button>
+    </div>
+  </div>
+
+  <script>
+    const dotEl = document.getElementById("dot");
+    const titleEl = document.getElementById("title");
+    const stageEl = document.getElementById("stage");
+    const frameEl = document.getElementById("frame");
+    const standbyEl = document.getElementById("standby");
+    const cursorEl = document.getElementById("cursor");
+    const cursorTagEl = document.getElementById("cursor-tag");
+    const stepEl = document.getElementById("step");
+    const approvalBox = document.getElementById("approval-box");
+    const approvalText = document.getElementById("approval-text");
+    let currentApprovalId = null;
+
+    function invokeTauri(cmd, args = {}) {
+      const inv = window.__TAURI__?.core?.invoke;
+      if (inv) return inv(cmd, args).catch(() => {});
+      return Promise.resolve();
+    }
+
+    document.getElementById("btn-close").addEventListener("click", () => invokeTauri("hide_pip_window"));
+    document.getElementById("btn-panel").addEventListener("click", () => invokeTauri("show_main_window"));
+    document.getElementById("btn-open-main").addEventListener("click", () => invokeTauri("show_main_window"));
+
+    document.getElementById("btn-panic").addEventListener("click", async () => {
+      await fetch("/api/panic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).catch(() => {});
+    });
+
+    async function sendDecision(decision) {
+      if (!currentApprovalId) return;
+      // On Windows, let desktop helper take foreground safely right after user click!
+      await invokeTauri("allow_desktop_foreground");
+      await fetch("/api/desktop/approval", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approvalId: currentApprovalId, decision }),
+      }).catch(() => {});
+      approvalBox.classList.remove("visible");
+      currentApprovalId = null;
+    }
+
+    document.getElementById("btn-approve-lease").addEventListener("click", () => sendDecision("approved_lease"));
+    document.getElementById("btn-approve-once").addEventListener("click", () => sendDecision("approved_once"));
+    document.getElementById("btn-deny").addEventListener("click", () => sendDecision("denied"));
+
+    function spawnRipple(leftPct, topPct) {
+      const r = document.createElement("div");
+      r.className = "ripple";
+      r.style.left = `${leftPct}%`;
+      r.style.top = `${topPct}%`;
+      stageEl.appendChild(r);
+      setTimeout(() => r.remove(), 560);
+    }
+
+    function connect() {
+      const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${wsProto}//${location.host}/ws/pip`);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.type === "pip_status") {
+            dotEl.classList.toggle("live", Boolean(msg.active));
+            titleEl.textContent = msg.appName ? `Mini-TV · ${msg.appName}` : "Mini-TV Jarvis";
+            stepEl.textContent = msg.stepLabel || "Pronto";
+            if (msg.pendingApproval) {
+              currentApprovalId = msg.pendingApproval.approvalId;
+              approvalText.textContent = msg.pendingApproval.reason || `Autorizar clique em ${msg.pendingApproval.appName}?`;
+              approvalBox.classList.add("visible");
+            } else {
+              currentApprovalId = null;
+              approvalBox.classList.remove("visible");
+            }
+          } else if (msg.type === "pip_frame") {
+            dotEl.classList.add("live");
+            titleEl.textContent = `Mini-TV · ${msg.appName}`;
+            stepEl.textContent = msg.stepLabel || msg.windowTitle;
+            frameEl.src = `data:${msg.mimeType};base64,${msg.dataBase64}`;
+            frameEl.style.display = "block";
+            standbyEl.style.display = "none";
+          } else if (msg.type === "pip_cursor") {
+            const xPct = Math.max(2, Math.min(98, (msg.xNorm || 0.5) * 100));
+            const yPct = Math.max(2, Math.min(98, (msg.yNorm || 0.5) * 100));
+            cursorEl.style.left = `${xPct}%`;
+            cursorEl.style.top = `${yPct}%`;
+            cursorTagEl.textContent = msg.label || "Jarvis";
+            cursorEl.classList.add("visible");
+            if (msg.state === "click" || msg.state === "double_click") {
+              cursorEl.classList.add("clicking");
+              spawnRipple(xPct, yPct);
+              setTimeout(() => cursorEl.classList.remove("clicking"), 170);
+            }
+          }
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connect, 2500);
+    }
+    connect();
+  </script>
+</body>
+</html>

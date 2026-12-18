@@ -1,113 +1,140 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jarvis Lite</title>
-    <link rel="stylesheet" href="./styles.css" />
-  </head>
-  <body>
-    <div class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <img class="brand-icon" src="../icons/icon-48.png" alt="Jarvis Lite" />
-          <div>
-            <div class="brand-row">
-              <h1>Jarvis Lite</h1>
-              <span class="badge">MCP</span>
-            </div>
-            <div class="status-row">
-              <span id="status-dot" class="dot offline"></span>
-              <span id="status-text" class="status-text">Conectando...</span>
-            </div>
-          </div>
-        </div>
-        <button id="btn-pause" class="btn-ghost" title="Pausar/Retomar ações da IA">
-          <span id="pause-label">Pausar</span>
-        </button>
-      </header>
-
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="activity" role="tab">
-          Atividade <span id="activity-count" class="count">0</span>
-        </button>
-        <button class="tab" data-tab="permissions" role="tab">Permissões</button>
-      </nav>
-
-      <div id="offline-banner" class="banner hidden">
-        <strong>Jarvis Lite offline.</strong>
-        <span>Abra o app <strong>Jarvis Lite</strong> no seu computador para ativar o MCP local.</span>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jarvis in Chrome</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <span id="status-dot" class="dot offline"></span>
+      <div>
+        <div class="title">Jarvis</div>
+        <div id="status-text" class="subtitle">Conectando...</div>
       </div>
+    </div>
+    <div class="header-actions">
+      <button id="btn-pause" class="btn-ghost" type="button" title="Pausar ou retomar automações">
+        <span id="pause-label">Pausar</span>
+      </button>
+      <button id="btn-open-panel" class="btn-ghost" type="button" title="Abrir painel do Jarvis">Painel</button>
+    </div>
+  </header>
 
-      <div id="agent-bar" class="agent-bar hidden">
-        <div>
-          <div id="agent-title" class="agent-title">IA atuando nesta aba</div>
-          <div id="agent-action" class="agent-sub">Executando ação...</div>
-        </div>
-        <button id="btn-jump-tab" class="btn-ghost">Ver aba</button>
+  <div id="offline-banner" class="banner hidden">
+    <strong>Jarvis offline.</strong> Abra o aplicativo Jarvis no seu computador para conectar.
+  </div>
+
+  <div id="agent-bar" class="agent-bar hidden">
+    <div class="agent-info">
+      <div id="agent-title" class="agent-title"></div>
+      <div id="agent-action" class="agent-action"></div>
+    </div>
+    <div class="agent-bar-actions">
+      <button id="btn-jump-tab" class="btn-ghost btn-xs" type="button">Ver aba</button>
+      <button id="btn-panic-stop" class="btn-danger btn-xs" type="button">Parar</button>
+    </div>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="harness" type="button">Demandas</button>
+    <button class="tab" data-tab="activity" type="button">Atividade <span id="activity-count" class="badge">0</span></button>
+    <button class="tab" data-tab="permissions" type="button">Proteção</button>
+  </nav>
+
+  <!-- TAB 1: DEMANDA DIRETA PRO HARNESS -->
+  <section id="view-harness" class="view active">
+    <div class="section">
+      <div class="row-between">
+        <label class="label" for="select-bridge">Harness de destino</label>
+        <button id="btn-refresh-bridges" class="link-btn" type="button">Atualizar</button>
       </div>
-
-      <section id="view-activity" class="view active">
-        <div class="section">
-          <div class="section-head">
-            <h2>Abas conectadas (<span id="tabs-count">0</span>)</h2>
-            <button id="btn-open-panel" class="btn-primary-sm">Abrir Painel</button>
-          </div>
-          <div id="tabs-list" class="list"></div>
-        </div>
-
-        <div class="section">
-          <div class="section-head">
-            <h2>Ações recentes da IA</h2>
-          </div>
-          <div id="actions-list" class="list">
-            <div class="empty">Nenhuma ação executada ainda.</div>
-          </div>
-        </div>
-      </section>
-
-      <section id="view-permissions" class="view">
-        <div class="section">
-          <h2>Endpoint MCP Local</h2>
-          <label class="label" for="input-bridge-url">Servidor Jarvis Lite</label>
-          <div class="row">
-            <input id="input-bridge-url" class="input mono" type="text" value="http://127.0.0.1:47830" />
-            <button id="btn-save-bridge" class="btn-ghost">Reconectar</button>
-          </div>
-          <label class="label" for="input-mcp-url">URL MCP (HTTP)</label>
-          <div class="row">
-            <input id="input-mcp-url" class="input mono" type="text" readonly value="http://127.0.0.1:47830/mcp" />
-            <button id="btn-copy-mcp" class="btn-ghost">Copiar</button>
-          </div>
-        </div>
-
-        <div class="section">
-          <h2>Segurança de Domínios</h2>
-          <label class="label" for="select-mode">Política</label>
-          <select id="select-mode" class="input">
-            <option value="allow_all">Permitir todos os sites (exceto bloqueados)</option>
-            <option value="allowlist_only">Somente domínios da Allowlist</option>
-          </select>
-
-          <label class="check">
-            <input id="check-js" type="checkbox" checked />
-            <span>Permitir JavaScript (<code>chrome_evaluate_js</code>)</span>
-          </label>
-
-          <label class="label" for="ta-allow">Allowlist (1 domínio por linha)</label>
-          <textarea id="ta-allow" class="textarea mono" rows="3" placeholder="localhost"></textarea>
-
-          <label class="label" for="ta-deny">Bloqueados / Denylist (1 domínio por linha)</label>
-          <textarea id="ta-deny" class="textarea mono" rows="3" placeholder="banco.com.br"></textarea>
-
-          <div class="footer-row">
-            <span id="saved-msg" class="saved"></span>
-            <button id="btn-save-perms" class="btn-primary-sm">Salvar</button>
-          </div>
-        </div>
-      </section>
+      <select id="select-bridge" class="input"></select>
+      <div id="bridge-hint" class="muted mono"></div>
     </div>
 
-    <script type="module" src="./app.js"></script>
-  </body>
+    <div class="section">
+      <label class="label" for="ta-demand">O que você quer que sua IA faça?</label>
+      <textarea id="ta-demand" class="textarea" rows="4" placeholder="Ex.: Resuma esta página e envie os 3 pontos principais para o João no WhatsApp..."></textarea>
+      <label class="checkbox-row">
+        <input id="check-tab-ctx" type="checkbox" checked />
+        <span>Incluir conteúdo da aba atual como contexto</span>
+      </label>
+      <div class="row-actions">
+        <button id="btn-send-demand" class="btn-primary" type="button">Enviar demanda</button>
+        <button id="btn-cancel-demand" class="btn-danger hidden" type="button">Parar execução</button>
+      </div>
+    </div>
+
+    <div class="section grow">
+      <div class="row-between">
+        <span class="label">Resposta ao vivo</span>
+        <span id="run-status-pill" class="pill hidden">Executando</span>
+      </div>
+      <pre id="harness-output" class="terminal-box">Nenhuma demanda enviada ainda. Escolha seu harness acima ou crie um bridge para qualquer outra IA.</pre>
+    </div>
+
+    <div class="section footer-bridge">
+      <div class="muted">Não usa nenhum dos harnesses acima?</div>
+      <button id="btn-copy-bridge-prompt" class="btn-ghost full" type="button">Copiar prompt para minha IA criar o bridge</button>
+      <div id="bridge-copy-msg" class="ok-msg"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: ATIVIDADE & ABAS -->
+  <section id="view-activity" class="view">
+    <div class="section">
+      <div class="row-between">
+        <span class="label">Abas abertas</span>
+        <span id="tabs-count" class="badge">0</span>
+      </div>
+      <div id="tabs-list" class="list"></div>
+    </div>
+    <div class="section">
+      <div class="label">Últimas ações</div>
+      <div id="actions-list" class="list"></div>
+    </div>
+  </section>
+
+  <!-- TAB 3: PROTEÇÃO & PERMISSÕES -->
+  <section id="view-permissions" class="view">
+    <div class="section">
+      <label class="label" for="select-mode">Política de sites</label>
+      <select id="select-mode" class="input">
+        <option value="allow_all">Permitir todos (exceto bloqueados)</option>
+        <option value="allowlist_only">Somente lista permitida</option>
+      </select>
+      <label class="checkbox-row">
+        <input id="check-js" type="checkbox" />
+        <span>Permitir execução de JavaScript (avançado)</span>
+      </label>
+      <label class="label" for="ta-deny">Sites bloqueados (bancos já protegidos por padrão)</label>
+      <textarea id="ta-deny" class="textarea mono" rows="5"></textarea>
+      <label class="label" for="ta-allow">Sites permitidos (modo restrito)</label>
+      <textarea id="ta-allow" class="textarea mono" rows="3"></textarea>
+      <div class="row-actions">
+        <button id="btn-save-perms" class="btn-primary" type="button">Salvar proteção</button>
+        <span id="saved-msg" class="ok-msg"></span>
+      </div>
+    </div>
+
+    <details class="section advanced">
+      <summary class="label">Conexão avançada (MCP)</summary>
+      <label class="label" for="input-bridge-url">Endereço local</label>
+      <div class="row-inline">
+        <input id="input-bridge-url" class="input mono" type="text" />
+        <button id="btn-save-bridge" class="btn-ghost" type="button">Reconectar</button>
+      </div>
+      <label class="label" for="input-mcp-url">Endpoint MCP</label>
+      <div class="row-inline">
+        <input id="input-mcp-url" class="input mono" type="text" readonly />
+        <button id="btn-copy-mcp" class="btn-ghost" type="button">Copiar</button>
+      </div>
+    </details>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
 </html>

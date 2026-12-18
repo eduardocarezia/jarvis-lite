@@ -11,8 +11,9 @@ import { CdpDebuggerManager } from "./cdp-debugger.js";
 import { MediaSniffer } from "./media-sniffer.js";
 import { TabController } from "./tab-controller.js";
 
-const KEEPALIVE_ALARM = "jarvis_lite_keepalive";
-const STORAGE_BRIDGE_URL_KEY = "jarvisLiteBridgeUrl";
+const KEEPALIVE_ALARM = "jarvis_keepalive";
+const STORAGE_BRIDGE_URL_KEY = "jarvisBridgeUrl";
+const STORAGE_TOKEN_KEY = "jarvisGatewayToken";
 const DEFAULT_HTTP_URL = `http://${DEFAULT_BRIDGE_HOST}:${DEFAULT_BRIDGE_PORT}`;
 
 const cdp = new CdpDebuggerManager();
@@ -24,9 +25,11 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let isPaused = false;
 let currentBridgeHttpUrl = DEFAULT_HTTP_URL;
+let currentGatewayToken = "";
 
-function toWsUrl(httpUrl: string): string {
-  return httpUrl.replace(/^http/, "ws").replace(/\/$/, "") + "/ws/extension";
+function toWsUrl(httpUrl: string, token: string): string {
+  const base = httpUrl.replace(/^http/, "ws").replace(/\/$/, "") + "/ws/extension";
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
 function updateBadge(state: "connected" | "paused" | "offline"): void {
@@ -36,7 +39,7 @@ function updateBadge(state: "connected" | "paused" | "offline"): void {
     void chrome.action.setBadgeTextColor?.({ color: "#070B0E" });
   } else if (state === "paused") {
     void chrome.action.setBadgeText({ text: "II" });
-    void chrome.action.setBadgeBackgroundColor({ color: "#F59E0B" });
+    void chrome.action.setBadgeBackgroundColor({ color: "#FBBF24" });
     void chrome.action.setBadgeTextColor?.({ color: "#070B0E" });
   } else {
     void chrome.action.setBadgeText({ text: "" });
@@ -69,10 +72,35 @@ function scheduleReconnect(): void {
   }, delay);
 }
 
+async function loadBundledGatewayConfig(): Promise<{ port?: number; token?: string }> {
+  try {
+    const res = await fetch(chrome.runtime.getURL("gateway-config.json"));
+    if (!res.ok) return {};
+    return (await res.json()) as { port?: number; token?: string };
+  } catch {
+    return {};
+  }
+}
+
 async function loadConfig(): Promise<void> {
-  const stored = await chrome.storage.local.get([STORAGE_BRIDGE_URL_KEY]);
-  if (typeof stored[STORAGE_BRIDGE_URL_KEY] === "string" && stored[STORAGE_BRIDGE_URL_KEY]) {
-    currentBridgeHttpUrl = stored[STORAGE_BRIDGE_URL_KEY];
+  const bundled = await loadBundledGatewayConfig();
+  const stored = await chrome.storage.local.get([STORAGE_BRIDGE_URL_KEY, STORAGE_TOKEN_KEY, "jarvisLiteBridgeUrl"]);
+
+  const storedUrl =
+    (typeof stored[STORAGE_BRIDGE_URL_KEY] === "string" && stored[STORAGE_BRIDGE_URL_KEY]) ||
+    (typeof stored.jarvisLiteBridgeUrl === "string" && stored.jarvisLiteBridgeUrl);
+
+  if (storedUrl) {
+    currentBridgeHttpUrl = storedUrl;
+  } else if (bundled.port) {
+    currentBridgeHttpUrl = `http://${DEFAULT_BRIDGE_HOST}:${bundled.port}`;
+  }
+
+  if (bundled.token) {
+    currentGatewayToken = bundled.token;
+    await chrome.storage.local.set({ [STORAGE_TOKEN_KEY]: bundled.token });
+  } else if (typeof stored[STORAGE_TOKEN_KEY] === "string" && stored[STORAGE_TOKEN_KEY]) {
+    currentGatewayToken = stored[STORAGE_TOKEN_KEY];
   }
 }
 
@@ -84,7 +112,7 @@ async function connectBridge(): Promise<void> {
   }
 
   try {
-    const socket = new WebSocket(toWsUrl(currentBridgeHttpUrl));
+    const socket = new WebSocket(toWsUrl(currentBridgeHttpUrl, currentGatewayToken));
     ws = socket;
 
     socket.onopen = async () => {
@@ -104,6 +132,15 @@ async function connectBridge(): Promise<void> {
         const msg = JSON.parse(String(event.data)) as BridgeToExtensionMessage;
         if (msg.type === "ping") {
           sendToBridge({ type: "pong", ts: Date.now() });
+          return;
+        }
+        if (
+          msg.type === "harness_bridges" ||
+          msg.type === "harness_started" ||
+          msg.type === "harness_chunk" ||
+          msg.type === "harness_done"
+        ) {
+          void chrome.runtime.sendMessage({ type: "jarvis_harness_event", event: msg }).catch(() => {});
           return;
         }
         if (msg.type === "rpc_request") {
@@ -186,8 +223,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendToBridge({
       type: "agent_paused",
       paused: true,
+      panicAll: Boolean(message.panicAll),
       tabId: sender.tab?.id,
-      reason: "Usuário pausou no overlay da página.",
+      reason: "Usuário clicou em Parar na aba do Chrome.",
     });
     sendResponse({ ok: true });
     return true;
@@ -200,10 +238,62 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "jarvis_sidebar_list_bridges") {
+    sendToBridge({ type: "sidebar_list_bridges" });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message?.type === "jarvis_sidebar_run_harness") {
+    sendToBridge({
+      type: "sidebar_run_harness",
+      requestId: String(message.requestId || Date.now()),
+      bridgeId: String(message.bridgeId || ""),
+      prompt: String(message.prompt || ""),
+      includeTabContext: Boolean(message.includeTabContext),
+      tabContext: message.tabContext,
+    });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message?.type === "jarvis_sidebar_cancel_harness") {
+    sendToBridge({ type: "sidebar_cancel_harness", runId: String(message.runId || "") });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message?.type === "jarvis_get_active_tab_context") {
+    void (async () => {
+      try {
+        const tab = await controller.resolveTab();
+        let textExcerpt = "";
+        if (tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
+          try {
+            const snap = (await controller.execute("read_page", { tabId: tab.id, maxElements: 10 })) as {
+              text?: string;
+            };
+            textExcerpt = (snap?.text || "").slice(0, 4000);
+          } catch {
+            // ignore non-scriptable pages
+          }
+        }
+        sendResponse({ ok: true, tabId: tab.id, url: tab.url || "", title: tab.title || "", textExcerpt });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return true;
+  }
+
   if (message?.type === "jarvis_reconnect_bridge") {
     if (typeof message.bridgeHttpUrl === "string" && message.bridgeHttpUrl) {
       currentBridgeHttpUrl = message.bridgeHttpUrl;
       void chrome.storage.local.set({ [STORAGE_BRIDGE_URL_KEY]: currentBridgeHttpUrl });
+    }
+    if (typeof message.token === "string" && message.token) {
+      currentGatewayToken = message.token;
+      void chrome.storage.local.set({ [STORAGE_TOKEN_KEY]: currentGatewayToken });
     }
     if (ws) {
       try {

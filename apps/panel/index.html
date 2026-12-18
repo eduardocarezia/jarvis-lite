@@ -3,26 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jarvis Lite — Chrome + WhatsApp MCP</title>
+    <title>Jarvis — PC, Chrome & WhatsApp MCP</title>
     <link rel="icon" type="image/png" href="/assets/favicon.png" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <div class="app">
-      <!-- Top Bar -->
       <header class="topbar">
         <div class="brand">
           <img class="brand-logo" src="/assets/alien-logo.png" alt="Automatiza AI" />
           <div class="brand-copy">
             <div class="brand-title-row">
-              <h1>Jarvis Lite</h1>
+              <h1>Jarvis</h1>
               <span class="pill pill-emerald">MCP Local</span>
             </div>
-            <p class="brand-sub">Chrome + WhatsApp conectados localmente na sua IA favorita</p>
+            <p class="brand-sub">Controle de PC em segundo plano, Google Chrome e WhatsApp na sua IA</p>
           </div>
         </div>
 
         <div class="status-pills" aria-label="Status das conexões">
+          <button class="status-chip" data-step-jump="pc" type="button">
+            <span id="dot-pc" class="dot"></span>
+            <span>PC</span>
+            <span id="lbl-pc" class="chip-meta">Verificando</span>
+          </button>
           <button class="status-chip" data-step-jump="chrome" type="button">
             <span id="dot-chrome" class="dot"></span>
             <span>Chrome</span>
@@ -33,140 +37,167 @@
             <span>WhatsApp</span>
             <span id="lbl-wa" class="chip-meta">Desconectado</span>
           </button>
+          <button id="btn-open-pip-top" class="btn-ghost btn-sm" type="button" title="Abrir Mini-TV PiP">Mini-TV</button>
+          <button id="btn-panic-top" class="btn-danger btn-sm" type="button" title="Parar todas as automações agora">Parar Tudo</button>
         </div>
       </header>
 
-      <!-- 3-Step Navigation -->
-      <nav class="stepper" role="tablist" aria-label="Configuração em 3 passos">
-        <button class="step-tab active" data-step="whatsapp" role="tab" aria-selected="true" type="button">
-          <span class="step-num" id="num-wa">1</span>
+      <nav class="stepper" role="tablist" aria-label="Etapas do Jarvis">
+        <button class="step-tab active" data-step="pc" role="tab" aria-selected="true" type="button">
+          <span class="step-num" id="num-pc">1</span>
           <span class="step-copy">
-            <strong>WhatsApp</strong>
-            <small>QR Code e leitura</small>
-          </span>
-        </button>
-
-        <button class="step-tab" data-step="chrome" role="tab" aria-selected="false" type="button">
-          <span class="step-num" id="num-chrome">2</span>
-          <span class="step-copy">
-            <strong>Google Chrome</strong>
-            <small>Extensão local</small>
+            <strong>Controle do PC</strong>
+            <small>Permissões & PiP</small>
           </span>
         </button>
 
         <button class="step-tab" data-step="mcp" role="tab" aria-selected="false" type="button">
-          <span class="step-num" id="num-mcp">3</span>
+          <span class="step-num" id="num-mcp">2</span>
           <span class="step-copy">
-            <strong>Conectar na sua IA</strong>
-            <small>MCP 1-clique</small>
+            <strong>Sua IA (MCP)</strong>
+            <small>1-clique + Prompt</small>
+          </span>
+        </button>
+
+        <button class="step-tab" data-step="chrome" role="tab" aria-selected="false" type="button">
+          <span class="step-num" id="num-chrome">3</span>
+          <span class="step-copy">
+            <strong>Chrome & Sidebar</strong>
+            <small>Extensão + Bridges</small>
+          </span>
+        </button>
+
+        <button class="step-tab" data-step="whatsapp" role="tab" aria-selected="false" type="button">
+          <span class="step-num" id="num-wa">4</span>
+          <span class="step-copy">
+            <strong>WhatsApp</strong>
+            <small>QR Code local</small>
+          </span>
+        </button>
+
+        <button class="step-tab" data-step="recordings" role="tab" aria-selected="false" type="button">
+          <span class="step-num" id="num-rec">5</span>
+          <span class="step-copy">
+            <strong>Revisão</strong>
+            <small>Gravações compactas</small>
           </span>
         </button>
       </nav>
 
       <main class="content">
-        <!-- STEP 1: WHATSAPP -->
-        <section id="panel-whatsapp" class="panel active" role="tabpanel">
+        <!-- PASSO 1: CONTROLE DO PC & PERMISSÕES -->
+        <section id="panel-pc" class="panel active" role="tabpanel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Conectar seu WhatsApp local</h2>
+                <h2>Controle do PC em segundo plano</h2>
                 <p class="desc">
-                  Tudo fica salvo apenas no seu computador (<code class="mono">~/.jarvis-lite</code>). Nenhum servidor externo lê suas conversas.
+                  O Jarvis opera apps sem interromper seu fluxo de trabalho. Quando um app exigir foco rápido (Camada 4), ele pede sua aprovação em <strong>1 clique no Notch/Mini-TV</strong>.
                 </p>
               </div>
-              <span id="wa-state-pill" class="pill">Offline</span>
+              <span id="pc-state-pill" class="pill">Verificando</span>
             </div>
 
-            <div class="hairline"></div>
-
-            <!-- Unpaired / Pairing Flow -->
-            <div id="wa-unpaired-view" class="wa-pair-grid">
-              <div class="wa-pair-left">
-                <div class="mode-switch" role="tablist">
-                  <button class="mode-btn active" data-wa-mode="qr" type="button">QR Code (mais rápido)</button>
-                  <button class="mode-btn" data-wa-mode="phone" type="button">Código por número</button>
-                </div>
-
-                <div id="wa-mode-qr" class="wa-mode active">
-                  <ol class="steps-list">
-                    <li>Clique no botão abaixo para gerar um QR Code novo.</li>
-                    <li>No celular, abra o <strong>WhatsApp</strong> → <strong>Aparelhos conectados</strong> → <strong>Conectar aparelho</strong>.</li>
-                    <li>Aponte a câmera para o código ao lado. Em segundos suas conversas recentes já estarão disponíveis.</li>
-                  </ol>
-                  <div class="action-row">
-                    <button id="btn-wa-qr" class="btn-primary" type="button">Gerar QR Code</button>
-                  </div>
-                </div>
-
-                <div id="wa-mode-phone" class="wa-mode">
-                  <label class="field-label" for="input-wa-phone">Número com DDI + DDD (somente números)</label>
-                  <div class="inline-form">
-                    <input id="input-wa-phone" class="input mono" type="tel" placeholder="5511999998888" />
-                    <button id="btn-wa-phone" class="btn-primary" type="button">Gerar código</button>
-                  </div>
-                  <div id="wa-phone-code-box" class="code-display hidden">
-                    <span class="code-label">Digite este código no WhatsApp do celular:</span>
-                    <strong id="wa-phone-code" class="code-big mono">----</strong>
-                  </div>
-                </div>
+            <div id="translocation-banner" class="alert-banner hidden">
+              <div>
+                <strong>Atenção (macOS):</strong> o Jarvis foi aberto direto da imagem de instalação. Mova para <code>/Applications</code> antes de liberar as permissões.
               </div>
-
-              <div class="wa-qr-box">
-                <div id="wa-qr-placeholder" class="qr-empty">
-                  <span class="qr-empty-title">QR Code aparecerá aqui</span>
-                  <span class="qr-empty-sub">100% local · sem nuvem</span>
-                </div>
-                <div id="wa-qr-svg" class="qr-svg hidden" aria-label="QR Code do WhatsApp"></div>
-              </div>
+              <button id="btn-move-apps" class="btn-primary btn-sm" type="button">Mover para Aplicativos</button>
             </div>
 
-            <!-- Connected View -->
-            <div id="wa-connected-view" class="hidden">
-              <div class="connected-banner">
-                <div>
-                  <div class="connected-title" id="wa-account-name">WhatsApp conectado</div>
-                  <div class="connected-sub mono" id="wa-stats-line">0 conversas · 0 mensagens sincronizadas</div>
-                </div>
-                <button id="btn-wa-logout" class="btn-ghost-danger" type="button">Desconectar</button>
+            <div id="approval-banner" class="alert-banner hidden">
+              <div>
+                <strong>Aprovação pendente (Camada 4):</strong> <span id="approval-banner-text"></span>
+              </div>
+              <div class="inline-actions">
+                <button id="btn-approve-lease" class="btn-primary btn-sm" type="button">Aprovar neste app (15m)</button>
+                <button id="btn-approve-once" class="btn-ghost btn-sm" type="button">Só 1x</button>
+                <button id="btn-approve-deny" class="btn-danger btn-sm" type="button">Recusar</button>
               </div>
             </div>
 
             <div class="hairline"></div>
 
-            <!-- Send Permission Toggle -->
-            <div class="toggle-row">
-              <div class="toggle-copy">
-                <strong>Permitir que a IA envie mensagens pelo WhatsApp</strong>
-                <p id="allow-send-desc" class="desc-sm">
-                  Desativado (somente leitura): a IA pode listar conversas, ler e buscar mensagens, mas não pode enviar nada.
-                </p>
+            <div id="pc-permissions-list" class="list-rows"></div>
+
+            <div class="hairline"></div>
+
+            <div class="row-between">
+              <div>
+                <strong>Ativar Controle do PC via MCP</strong>
+                <p class="desc-sm">Terminais (Terminal/PowerShell), cofres de senha e registro ficam bloqueados de forma permanente.</p>
               </div>
-              <label class="switch" aria-label="Permitir envio de mensagens pelo MCP">
-                <input id="toggle-allow-send" type="checkbox" />
+              <label class="switch">
+                <input id="toggle-desktop-control" type="checkbox" checked />
                 <span class="slider"></span>
               </label>
             </div>
 
-            <!-- Recent Synced Chats Preview -->
-            <div id="wa-chats-wrap" class="chats-wrap hidden">
-              <div class="hairline"></div>
-              <div class="subhead-row">
-                <h3>Últimas conversas sincronizadas</h3>
-                <button id="btn-wa-refresh-chats" class="btn-ghost-sm" type="button">Atualizar</button>
-              </div>
-              <div id="wa-chats-list" class="clean-list"></div>
+            <div class="hairline"></div>
+
+            <div class="action-row">
+              <button id="btn-open-pip" class="btn-primary" type="button">Abrir Mini-TV PiP</button>
+              <button id="btn-refresh-pc" class="btn-ghost" type="button">Atualizar permissões</button>
             </div>
           </div>
         </section>
 
-        <!-- STEP 2: GOOGLE CHROME -->
+        <!-- PASSO 2: CONECTAR NA SUA IA (MCP + PROMPT MÁGICO) -->
+        <section id="panel-mcp" class="panel" role="tabpanel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Conecte na sua IA em 1 clique</h2>
+                <p class="desc">
+                  Depois de configurar sua IA abaixo e reiniciar o app dela, copie o <strong>Prompt Guiado</strong>: a própria IA instala a extensão no Chrome e configura sua Sidebar automaticamente.
+                </p>
+              </div>
+              <span id="mcp-live-pill" class="pill">Aguardando IA</span>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div id="mcp-clients-list" class="list-rows"></div>
+
+            <div class="hairline"></div>
+
+            <div class="prompt-block">
+              <div class="row-between">
+                <div>
+                  <strong>Prompt Guiado (Auto-instalação pela sua IA)</strong>
+                  <p class="desc-sm">Cole na sua IA após conectar o MCP. Ela instala a extensão do Chrome usando o controle do PC e configura seu bridge da Sidebar.</p>
+                </div>
+                <button id="btn-copy-setup-prompt" class="btn-primary" type="button">Copiar Prompt Guiado</button>
+              </div>
+              <pre id="setup-prompt-pre" class="code-box mono"></pre>
+              <div id="setup-prompt-msg" class="ok-msg"></div>
+            </div>
+
+            <div class="hairline"></div>
+
+            <details class="advanced-box">
+              <summary class="advanced-summary">Configuração manual / avançada (URL MCP e stdio)</summary>
+              <div class="advanced-inner">
+                <label class="field-label" for="input-mcp-url">Endpoint Streamable HTTP MCP</label>
+                <div class="inline-form">
+                  <input id="input-mcp-url" class="input mono" type="text" readonly />
+                  <button id="btn-copy-mcp-url" class="btn-ghost" type="button">Copiar URL</button>
+                </div>
+                <label class="field-label">Comando stdio (para clientes sem HTTP)</label>
+                <pre id="stdio-snippet" class="code-box mono"></pre>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- PASSO 3: CHROME, SIDEBAR & PROTEÇÃO -->
         <section id="panel-chrome" class="panel" role="tabpanel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Conectar seu Google Chrome real</h2>
+                <h2>Google Chrome & Sidebar de Demandas</h2>
                 <p class="desc">
-                  Usa seus logins, cookies e abas que já estão abertos no Chrome — sem perfil temporário e com botão de parada instantânea.
+                  O Jarvis opera em uma janela dedicada do seu Chrome real (mantendo logins) e adiciona uma <strong>Sidebar</strong> para mandar demandas direto ao seu harness local.
                 </p>
               </div>
               <span id="chrome-state-pill" class="pill">Aguardando</span>
@@ -174,126 +205,176 @@
 
             <div class="hairline"></div>
 
-            <ol class="steps-list">
-              <li>Abra o Chrome em <code class="mono">chrome://extensions</code> e ative o <strong>Modo do desenvolvedor</strong> (canto superior direito).</li>
-              <li>Clique em <strong>Carregar sem compactação</strong> e selecione a pasta pronta da extensão abaixo.</li>
-              <li>Assim que carregar, o ícone do <strong>Jarvis Lite</strong> exibe <code class="mono">ON</code> e o status aqui fica verde automaticamente.</li>
-            </ol>
-
-            <div class="path-row">
-              <input id="input-ext-dir" class="input mono" type="text" readonly value="~/.jarvis-lite/chrome-extension" />
-              <button id="btn-copy-ext-dir" class="btn-ghost" type="button">Copiar caminho</button>
-              <button id="btn-reveal-ext" class="btn-ghost" type="button">Abrir pasta</button>
-              <button id="btn-open-chrome-ext" class="btn-primary" type="button">Abrir chrome://extensions</button>
+            <div class="row-between">
+              <div>
+                <strong>Extensão local visível (sem Store)</strong>
+                <p class="desc-sm mono" id="ext-dir-label"></p>
+              </div>
+              <div class="inline-actions">
+                <button id="btn-open-chrome-ext" class="btn-primary" type="button">Abrir chrome://extensions</button>
+                <button id="btn-reveal-ext" class="btn-ghost" type="button">Abrir pasta</button>
+              </div>
             </div>
 
             <div class="hairline"></div>
 
-            <div class="toggle-row">
-              <div class="toggle-copy">
-                <strong>Controle da IA no navegador</strong>
-                <p class="desc-sm">Você pode pausar a qualquer momento aqui ou clicando em “Parar” direto na aba.</p>
+            <div class="row-between">
+              <div>
+                <strong>Bridges da Sidebar (Harnesses pré-configurados + customizados)</strong>
+                <p class="desc-sm">Scripts <code>.sh</code> (macOS/Linux) e <code>.ps1</code> (Windows) prontos + protocolo aberto para sua IA criar novos.</p>
               </div>
-              <button id="btn-chrome-pause" class="btn-ghost" type="button">Pausar controle</button>
-            </div>
-
-            <div id="chrome-tabs-wrap" class="hidden">
-              <div class="hairline"></div>
-              <div class="subhead-row">
-                <h3>Abas abertas no Chrome (<span id="chrome-tabs-count">0</span>)</h3>
+              <div class="inline-actions">
+                <button id="btn-copy-bridge-prompt" class="btn-ghost btn-sm" type="button">Copiar protocolo p/ criar bridge</button>
+                <button id="btn-reveal-bridges" class="btn-ghost btn-sm" type="button">Abrir pasta bridges/</button>
               </div>
-              <div id="chrome-tabs-list" class="clean-list"></div>
             </div>
+            <div id="bridges-list" class="list-rows"></div>
+            <div id="bridge-msg" class="ok-msg"></div>
 
             <div class="hairline"></div>
 
-            <details class="details-block">
-              <summary>Segurança de domínios (opcional — bloquear sites sensíveis como bancos)</summary>
-              <div class="details-body">
-                <label class="field-label" for="chrome-denylist">Domínios bloqueados (1 por linha)</label>
-                <textarea id="chrome-denylist" class="textarea mono" rows="3" placeholder="itau.com.br&#10;nubank.com.br"></textarea>
-                <div class="details-actions">
-                  <label class="check-inline">
-                    <input id="chrome-allow-js" type="checkbox" checked />
-                    <span>Permitir <code class="mono">chrome_evaluate_js</code></span>
-                  </label>
-                  <button id="btn-save-chrome-perms" class="btn-ghost" type="button">Salvar regras</button>
-                </div>
+            <div class="row-between">
+              <div>
+                <strong>Proteção de sites (Bancos BR já bloqueados por padrão)</strong>
+                <p class="desc-sm">Adicione ou remova domínios (1 por linha). Execução de JS vem desligada por segurança.</p>
               </div>
-            </details>
+              <label class="checkbox-inline">
+                <input id="check-allow-js" type="checkbox" />
+                <span>Permitir JS</span>
+              </label>
+            </div>
+            <textarea id="ta-denylist" class="textarea mono" rows="4"></textarea>
+            <div class="action-row">
+              <button id="btn-save-perms" class="btn-ghost" type="button">Salvar proteção</button>
+              <span id="perms-saved-msg" class="ok-msg"></span>
+            </div>
           </div>
         </section>
 
-        <!-- STEP 3: CONECTAR NA SUA IA (MCP) -->
-        <section id="panel-mcp" class="panel" role="tabpanel">
+        <!-- PASSO 4: WHATSAPP LOCAL -->
+        <section id="panel-whatsapp" class="panel" role="tabpanel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2>Conectar o Jarvis Lite na sua IA</h2>
-                <p class="desc">
-                  Um único servidor MCP local expõe <strong>30 ferramentas</strong> (6 do WhatsApp + 24 do Chrome) para qualquer IA compatível com MCP.
-                </p>
+                <h2>WhatsApp Local (100% no seu PC)</h2>
+                <p class="desc">Suas conversas ficam salvas somente no banco local. Modo <strong>somente leitura</strong> por padrão até você habilitar envio.</p>
               </div>
-              <span class="pill pill-emerald">30 tools</span>
+              <span id="wa-state-pill" class="pill">Desconectado</span>
             </div>
 
             <div class="hairline"></div>
 
-            <div class="mcp-endpoint-block">
-              <label class="field-label" for="mcp-url-input">URL MCP Universal (Streamable HTTP)</label>
-              <div class="path-row">
-                <input id="mcp-url-input" class="input mono" type="text" readonly value="http://127.0.0.1:47830/mcp" />
-                <button id="btn-copy-mcp-url" class="btn-primary" type="button">Copiar URL</button>
-              </div>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div class="subhead-row">
-              <h3>Configuração em 1 clique nos aplicativos instalados</h3>
-            </div>
-            <div id="mcp-clients-list" class="clean-list"></div>
-
-            <div class="hairline"></div>
-
-            <div class="snippets-grid">
-              <div class="snippet-col">
-                <div class="subhead-row">
-                  <span class="snippet-title">JSON Universal (HTTP) — Antigravity, Cursor, Windsurf</span>
-                  <button id="btn-copy-json-http" class="btn-ghost-sm" type="button">Copiar JSON</button>
+            <div id="wa-unpaired-view" class="wa-pair-grid">
+              <div class="wa-pair-left">
+                <div class="mode-switch">
+                  <button class="mode-btn active" data-wa-mode="qr" type="button">QR Code</button>
+                  <button class="mode-btn" data-wa-mode="phone" type="button">Código por número</button>
                 </div>
-                <pre id="code-json-http" class="code-block mono"></pre>
+
+                <div id="wa-mode-qr" class="wa-mode active">
+                  <ol class="steps-list">
+                    <li>Clique em <strong>Gerar QR Code</strong> abaixo.</li>
+                    <li>No celular, abra <strong>WhatsApp → Aparelhos conectados → Conectar aparelho</strong>.</li>
+                    <li>Escaneie o código ao lado.</li>
+                  </ol>
+                  <button id="btn-wa-qr" class="btn-primary" type="button">Gerar QR Code</button>
+                </div>
+
+                <div id="wa-mode-phone" class="wa-mode">
+                  <label class="field-label" for="input-wa-phone">Número com DDI + DDD (ex.: 5511999998888)</label>
+                  <div class="inline-form">
+                    <input id="input-wa-phone" class="input mono" type="tel" placeholder="5511999998888" />
+                    <button id="btn-wa-phone" class="btn-primary" type="button">Gerar código</button>
+                  </div>
+                  <div id="wa-phone-code-box" class="code-display hidden">
+                    <span class="desc-sm">Digite este código no WhatsApp do celular:</span>
+                    <strong id="wa-phone-code" class="code-big mono">----</strong>
+                  </div>
+                </div>
               </div>
 
-              <div class="snippet-col">
-                <div class="subhead-row">
-                  <span class="snippet-title">JSON stdio (sem precisar de Node) — Claude Desktop</span>
-                  <button id="btn-copy-json-stdio" class="btn-ghost-sm" type="button">Copiar JSON</button>
+              <div class="wa-qr-box">
+                <div id="wa-qr-placeholder" class="qr-empty">
+                  <span>QR Code aparecerá aqui</span>
                 </div>
-                <pre id="code-json-stdio" class="code-block mono"></pre>
+                <div id="wa-qr-svg" class="qr-svg hidden"></div>
               </div>
             </div>
 
-            <div class="hairline"></div>
-
-            <div class="prompts-block">
-              <div class="subhead-row">
-                <h3>Teste agora na sua IA</h3>
+            <div id="wa-paired-view" class="hidden">
+              <div class="row-between">
+                <div>
+                  <strong id="wa-identity">Conectado</strong>
+                  <p id="wa-stats" class="desc-sm mono"></p>
+                </div>
+                <button id="btn-wa-logout" class="btn-danger btn-sm" type="button">Desconectar</button>
               </div>
-              <div class="prompt-examples">
-                <button class="prompt-chip" data-copy-prompt="Liste minhas últimas 10 conversas do WhatsApp e destaque o que precisa de resposta hoje." type="button">
-                  “Liste minhas últimas 10 conversas do WhatsApp e destaque o que precisa de resposta hoje.”
-                </button>
-                <button class="prompt-chip" data-copy-prompt="Leia a página que está aberta no meu Google Chrome agora e faça um resumo objetivo em tópicos." type="button">
-                  “Leia a página que está aberta no meu Google Chrome agora e faça um resumo objetivo em tópicos.”
-                </button>
+              <div class="hairline"></div>
+              <div class="row-between">
+                <div>
+                  <strong>Permitir envio de mensagens pela IA</strong>
+                  <p class="desc-sm">Desligado por padrão (somente leitura). Limite de segurança: 5 envios/minuto.</p>
+                </div>
+                <label class="switch">
+                  <input id="toggle-wa-send" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
               </div>
+              <div class="hairline"></div>
+              <div id="wa-chats-list" class="list-rows"></div>
             </div>
           </div>
         </section>
-      </main>
 
-      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+        <!-- PASSO 5: REVISÃO (GRAVAÇÕES COMPACTADAS FFMPEG) -->
+        <section id="panel-recordings" class="panel" role="tabpanel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Revisão do que o Jarvis fez (FFmpeg compactado)</h2>
+                <p class="desc">
+                  Grava somente durante atividade real (H.264 CRF 32 · ~1 MB/min) com linha do tempo clicável e limpeza automática.
+                </p>
+              </div>
+              <span id="rec-ffmpeg-pill" class="pill">Verificando FFmpeg</span>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div class="row-between">
+              <div>
+                <strong>Gravar automaticamente tudo o que o Jarvis faz</strong>
+                <p id="rec-quota-label" class="desc-sm mono">Limite automático: 500 MB · retenção 14 dias</p>
+              </div>
+              <div class="inline-actions">
+                <button id="btn-rec-finalize" class="btn-ghost btn-sm" type="button">Finalizar sessão atual</button>
+                <label class="switch">
+                  <input id="toggle-rec-enabled" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div id="rec-player-wrap" class="rec-player hidden">
+              <div class="rec-video-col">
+                <video id="rec-video" controls playsinline></video>
+                <div id="rec-video-fallback" class="desc-sm hidden">Esta sessão foi salva sem vídeo MP4 (FFmpeg não encontrado). Revise os passos ao lado.</div>
+              </div>
+              <div class="rec-timeline-col">
+                <div class="row-between">
+                  <strong id="rec-active-title">Linha do tempo</strong>
+                  <button id="btn-rec-close-player" class="btn-ghost btn-sm" type="button">Fechar</button>
+                </div>
+                <div id="rec-timeline-list" class="timeline-list"></div>
+              </div>
+            </div>
+
+            <div id="rec-sessions-list" class="list-rows"></div>
+          </div>
+        </section>
+      </main>
     </div>
 
     <script type="module" src="/app.js"></script>

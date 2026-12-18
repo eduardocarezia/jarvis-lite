@@ -10,11 +10,14 @@ import {
   type BridgeToExtensionMessage,
   type ChromeActionName,
   type ExtensionToBridgeMessage,
+  type HarnessBridgeDescriptor,
+  type HarnessRunRecord,
   type PanelStreamEvent,
   type PermissionConfig,
   type TabInfo,
 } from "@jarvis-lite/shared";
 import type { PermissionService } from "./permission.service.js";
+import type { SessionRecorderService } from "./recording.service.js";
 
 interface PendingCall {
   resolve: (value: unknown) => void;
@@ -28,6 +31,27 @@ const DEFAULT_RPC_TIMEOUT_MS = 35_000;
 export interface InvokeChromeOptions {
   timeoutMs?: number;
   silent?: boolean;
+}
+
+export interface ChromeHubHooks {
+  onPanicAll?: () => void;
+  onSidebarRunHarness?: (input: {
+    bridgeId: string;
+    prompt: string;
+    includeTabContext?: boolean;
+    tabContext?: { tabId?: number; url?: string; title?: string; textExcerpt?: string };
+  }) => HarnessRunRecord;
+  onSidebarCancelHarness?: (runId: string) => void;
+  onSidebarListBridges?: () => { bridges: HarnessBridgeDescriptor[]; runs: HarnessRunRecord[] };
+  onChromeFrameForPip?: (frame: {
+    appName: string;
+    windowTitle: string;
+    width: number;
+    height: number;
+    mimeType: "image/jpeg" | "image/png";
+    dataBase64: string;
+    stepLabel: string;
+  }) => void;
 }
 
 const PRE_ACTION_OVERLAY_ACTIONS = new Set<ChromeActionName>([
@@ -49,7 +73,7 @@ const PRE_ACTION_OVERLAY_ACTIONS = new Set<ChromeActionName>([
   "get_network_requests",
 ]);
 
-const SILENT_LOG_ACTIONS = new Set<ChromeActionName>(["list_tabs", "get_active_tab", "set_agent_active"]);
+const SILENT_LOG_ACTIONS = new Set<ChromeActionName>(["list_tabs", "get_active_tab", "set_agent_active", "ensure_jarvis_window"]);
 
 const NON_TAB_FALLBACK_ACTIONS = new Set<ChromeActionName>([
   "new_tab",
@@ -59,6 +83,7 @@ const NON_TAB_FALLBACK_ACTIONS = new Set<ChromeActionName>([
   "get_active_tab",
   "download_media",
   "set_agent_active",
+  "ensure_jarvis_window",
 ]);
 
 export class ChromeHubService {
@@ -69,11 +94,17 @@ export class ChromeHubService {
   private actionLogs: ActionLogEntry[] = [];
   private activeOverlayTimers = new Map<number, NodeJS.Timeout>();
   private activeAgentTab: ActiveAgentTabInfo | null = null;
+  private hooks: ChromeHubHooks = {};
 
   constructor(
     private readonly permissions: PermissionService,
     private readonly mcpUrl: string,
+    private readonly recorder?: SessionRecorderService,
   ) {}
+
+  setHooks(hooks: ChromeHubHooks): void {
+    this.hooks = hooks;
+  }
 
   isExtensionConnected(): boolean {
     return this.extensionSocket !== null && this.extensionSocket.readyState === 1;
@@ -95,6 +126,21 @@ export class ChromeHubService {
     return this.mcpUrl;
   }
 
+  /**
+   * Application-level JSON ping resets Chrome MV3 Service Worker 30s idle timer (GAP-19 / OPS-04).
+   */
+  sendKeepalivePing(): void {
+    if (this.extensionSocket && this.extensionSocket.readyState === 1) {
+      this.sendToExtension({ type: "ping", ts: Date.now() });
+    }
+  }
+
+  sendToExtension(msg: BridgeToExtensionMessage): void {
+    if (this.extensionSocket && this.extensionSocket.readyState === 1) {
+      this.extensionSocket.send(JSON.stringify(msg));
+    }
+  }
+
   attachExtensionSocket(ws: WebSocket): void {
     if (this.extensionSocket && this.extensionSocket !== ws) {
       try {
@@ -110,6 +156,10 @@ export class ChromeHubService {
       protocolVersion: BRIDGE_PROTOCOL_VERSION,
       mcpUrl: this.mcpUrl,
     });
+    if (this.hooks.onSidebarListBridges) {
+      const { bridges, runs } = this.hooks.onSidebarListBridges();
+      this.sendToExtension({ type: "harness_bridges", bridges, activeRuns: runs });
+    }
 
     ws.on("message", (raw) => {
       try {
@@ -187,12 +237,6 @@ export class ChromeHubService {
     }
   }
 
-  private sendToExtension(msg: BridgeToExtensionMessage): void {
-    if (this.extensionSocket && this.extensionSocket.readyState === 1) {
-      this.extensionSocket.send(JSON.stringify(msg));
-    }
-  }
-
   private handleExtensionMessage(msg: ExtensionToBridgeMessage): void {
     switch (msg.type) {
       case "extension_hello": {
@@ -217,8 +261,54 @@ export class ChromeHubService {
       }
       case "agent_paused": {
         const updated = this.permissions.setPaused(msg.paused);
-        if (msg.paused) this.clearAllOverlayState(false);
+        if (msg.paused) {
+          this.clearAllOverlayState(false);
+          if (msg.panicAll) {
+            this.hooks.onPanicAll?.();
+          }
+        }
         this.broadcastPermissions(updated);
+        break;
+      }
+      case "sidebar_list_bridges": {
+        if (this.hooks.onSidebarListBridges) {
+          const { bridges, runs } = this.hooks.onSidebarListBridges();
+          this.sendToExtension({ type: "harness_bridges", bridges, activeRuns: runs });
+        }
+        break;
+      }
+      case "sidebar_run_harness": {
+        if (this.hooks.onSidebarRunHarness) {
+          try {
+            const run = this.hooks.onSidebarRunHarness({
+              bridgeId: msg.bridgeId,
+              prompt: msg.prompt,
+              includeTabContext: msg.includeTabContext,
+              tabContext: msg.tabContext,
+            });
+            this.sendToExtension({ type: "harness_started", run });
+          } catch (err) {
+            this.sendToExtension({
+              type: "harness_done",
+              run: {
+                runId: msg.requestId || crypto.randomUUID(),
+                bridgeId: msg.bridgeId,
+                bridgeName: msg.bridgeId,
+                prompt: msg.prompt,
+                includeTabContext: Boolean(msg.includeTabContext),
+                status: "error",
+                output: "",
+                startedAt: Date.now(),
+                finishedAt: Date.now(),
+                error: err instanceof Error ? err.message : String(err),
+              },
+            });
+          }
+        }
+        break;
+      }
+      case "sidebar_cancel_harness": {
+        this.hooks.onSidebarCancelHarness?.(msg.runId);
         break;
       }
       case "rpc_response": {
@@ -238,7 +328,9 @@ export class ChromeHubService {
   private resolveTargetUrl(action: ChromeActionName, params: Record<string, unknown>): string | undefined {
     if (action === "new_tab") return typeof params.url === "string" ? params.url : undefined;
     if (action === "navigate" && typeof params.url === "string") return params.url;
-    if (action === "list_tabs" || action === "get_active_tab" || action === "set_agent_active") return undefined;
+    if (action === "list_tabs" || action === "get_active_tab" || action === "set_agent_active" || action === "ensure_jarvis_window") {
+      return undefined;
+    }
     const tabId = typeof params.tabId === "number" ? params.tabId : undefined;
     const tab = tabId ? this.cachedTabs.find((t) => t.id === tabId) : this.cachedTabs.find((t) => t.active);
     return tab?.url;
@@ -357,7 +449,7 @@ export class ChromeHubService {
   ): Promise<T> {
     if (!this.isExtensionConnected()) {
       throw new Error(
-        "Extensão 'Jarvis Lite in Chrome' não está conectada. Carregue a extensão no Google Chrome (veja o passo 1 no painel do Jarvis Lite).",
+        "Extensão 'Jarvis in Chrome' não está conectada. Peça para sua IA instalar automaticamente (pc_apps action='setup_chrome_extension_guide') ou carregue no Chrome.",
       );
     }
 
@@ -381,16 +473,17 @@ export class ChromeHubService {
 
     if (!check.allowed) {
       if (!silent && action !== "set_agent_active") {
-        this.recordLog({ id: logId, timestamp: startedAt, action, tabId, summary, status: "blocked", error: check.reason });
+        this.recordLog({ id: logId, timestamp: startedAt, source: "chrome", action, tabId, summary, status: "blocked", error: check.reason });
+        this.recorder?.recordEvent({ source: "chrome", appName: "Chrome", action, summary, status: "blocked", error: check.reason });
       }
-      throw new Error(check.reason || "Ação bloqueada pelas permissões do Jarvis Lite.");
+      throw new Error(check.reason || "Ação bloqueada pelas permissões do Jarvis.");
     }
 
     const shouldLog = !silent && !SILENT_LOG_ACTIONS.has(action);
     const shouldPulseBefore = !silent && PRE_ACTION_OVERLAY_ACTIONS.has(action);
 
     if (shouldLog) {
-      this.recordLog({ id: logId, timestamp: startedAt, action, tabId, summary, status: "running" });
+      this.recordLog({ id: logId, timestamp: startedAt, source: "chrome", action, tabId, summary, status: "running" });
     }
     if (shouldPulseBefore) {
       this.pulseOverlay(tabId, summary);
@@ -419,17 +512,40 @@ export class ChromeHubService {
       } else if (action === "close_tab") {
         const closedTabId = typeof params.tabId === "number" ? params.tabId : undefined;
         this.clearOverlayState(closedTabId);
+      } else if (action === "screenshot" && result && typeof result === "object" && "dataUrl" in result) {
+        const shot = result as unknown as { dataUrl: string; width: number; height: number };
+        const commaIdx = shot.dataUrl.indexOf(",");
+        const base64 = commaIdx >= 0 ? shot.dataUrl.slice(commaIdx + 1) : shot.dataUrl;
+        const matchedTab = this.cachedTabs.find((t) => t.id === resolvedTabId);
+        this.recorder?.recordFrame(base64, "Chrome");
+        this.hooks.onChromeFrameForPip?.({
+          appName: "Google Chrome",
+          windowTitle: matchedTab?.title || "Aba do Chrome",
+          width: shot.width || 1280,
+          height: shot.height || 720,
+          mimeType: shot.dataUrl.includes("image/png") ? "image/png" : "image/jpeg",
+          dataBase64: base64,
+          stepLabel: summary,
+        });
       }
 
       if (shouldLog) {
         this.recordLog({
           id: logId,
           timestamp: startedAt,
+          source: "chrome",
           action,
           tabId: resolvedTabId,
           summary,
           status: "done",
           durationMs: Date.now() - startedAt,
+        });
+        this.recorder?.recordEvent({
+          source: "chrome",
+          appName: "Chrome",
+          action,
+          summary,
+          status: "done",
         });
       }
       return result;
@@ -439,11 +555,20 @@ export class ChromeHubService {
         this.recordLog({
           id: logId,
           timestamp: startedAt,
+          source: "chrome",
           action,
           tabId,
           summary,
           status: "error",
           durationMs: Date.now() - startedAt,
+          error: message,
+        });
+        this.recorder?.recordEvent({
+          source: "chrome",
+          appName: "Chrome",
+          action,
+          summary,
+          status: "error",
           error: message,
         });
       }
