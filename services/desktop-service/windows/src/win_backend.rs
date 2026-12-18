@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::core::{BSTR, PCWSTR, PWSTR};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
@@ -996,7 +996,7 @@ pub fn perform_action(params: &Value) -> Result<Value, (String, String)> {
                     } else if action == "type" {
                         if let Some(txt) = text {
                             if let Ok(val) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
-                                uia_acted = val.SetValue(&HSTRING::from(txt)).is_ok();
+                                uia_acted = val.SetValue(&BSTR::from(txt)).is_ok();
                             }
                         }
                     }
