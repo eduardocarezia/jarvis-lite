@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-export const JARVIS_VERSION = "1.1.0";
+export const JARVIS_VERSION = "1.1.1";
 export const JARVIS_LITE_VERSION = JARVIS_VERSION;
 export const JARVIS_PRODUCT_NAME = "Jarvis";
 export const DEFAULT_BRIDGE_HOST = "127.0.0.1";
@@ -384,10 +384,18 @@ export type PipStreamEvent =
 
 // ---- Harness Bridges (Chrome Sidebar -> Local AI Harness) ----
 
+export type HarnessExecutionMode = "api" | "cli" | "app" | "unavailable";
+
 export interface HarnessBridgeDescriptor {
   id: string;
   name: string;
   kind: "preset" | "custom";
+  badge?: string;
+  statusLabel?: string;
+  executionMode?: HarnessExecutionMode;
+  headlessReady?: boolean;
+  appDetected?: boolean;
+  cliDetected?: boolean;
   description: string;
   scriptPath: string;
   cliCommand?: string;
@@ -411,6 +419,9 @@ export interface HarnessRunRecord {
   finishedAt?: number;
   exitCode?: number | null;
   error?: string;
+  friendlyError?: string;
+  errorKind?: "billing" | "auth" | "rate_limit" | "connection" | "timeout" | "unknown";
+  fallbackFrom?: string;
 }
 
 // ---- Session Recording Protocol (FFmpeg Compact Review) ----
@@ -618,6 +629,8 @@ export type PanelStreamEvent =
   | { type: "whatsapp_updated"; whatsapp: WhatsAppStatusSnapshot; recentChats?: WhatsAppChat[] }
   | { type: "desktop_updated"; desktop: DesktopStatusSnapshot }
   | { type: "harness_updated"; bridges: HarnessBridgeDescriptor[]; runs: HarnessRunRecord[] }
+  | { type: "harness_chunk"; runId: string; stream: "stdout" | "stderr"; chunk: string }
+  | { type: "harness_failover"; fromRunId: string; toRunId: string; fromName: string; toName: string; reason: string }
   | { type: "recordings_updated"; recordings: RecordingsSnapshot }
   | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] };
 

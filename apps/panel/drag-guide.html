@@ -8,7 +8,7 @@
     :root {
       --bg: #070B0E;
       --surface: #0E1419;
-      --hairline: rgba(255, 255, 255, 0.12);
+      --hairline: rgba(255, 255, 255, 0.14);
       --text: #F0F6FA;
       --muted: #94A3B8;
       --emerald: #4ADE80;
@@ -30,21 +30,61 @@
       width: 100%;
       height: 100%;
       background: rgba(7, 11, 14, 0.97);
-      border: 1px solid rgba(74, 222, 128, 0.45);
+      border: 1px solid rgba(74, 222, 128, 0.55);
       border-radius: 16px;
-      padding: 16px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78);
+      position: relative;
+    }
+    .drag-tile {
+      width: 96px;
+      height: 112px;
+      flex-shrink: 0;
+      border-radius: 16px;
+      background: linear-gradient(145deg, #131E26, #0A1015);
+      border: 2px dashed rgba(74, 222, 128, 0.8);
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: space-between;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+      justify-content: center;
+      gap: 6px;
+      cursor: grab;
+      box-shadow: 0 0 26px rgba(74, 222, 128, 0.24);
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .drag-tile:hover {
+      transform: translateY(-2px) scale(1.03);
+      border-color: var(--emerald);
+    }
+    .drag-tile:active { cursor: grabbing; transform: scale(0.96); }
+    .drag-tile img {
+      width: 56px;
+      height: 56px;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .drag-tile span {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--emerald);
+      letter-spacing: 0.02em;
+    }
+    .body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
     .top {
-      width: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       -webkit-app-region: drag;
     }
     .eyebrow {
@@ -64,78 +104,53 @@
       font-size: 11px;
       cursor: pointer;
     }
-    .drag-tile {
-      width: 92px;
-      height: 92px;
-      border-radius: 22px;
-      background: linear-gradient(145deg, #131B22, #0A1015);
-      border: 2px dashed rgba(74, 222, 128, 0.75);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      cursor: grab;
-      box-shadow: 0 0 28px rgba(74, 222, 128, 0.2);
-      transition: transform 0.16s ease, border-color 0.16s ease;
-    }
-    .drag-tile:hover {
-      transform: scale(1.05);
-      border-color: var(--emerald);
-    }
-    .drag-tile:active { cursor: grabbing; transform: scale(0.97); }
-    .drag-tile img {
-      width: 52px;
-      height: 52px;
-      object-fit: contain;
-      pointer-events: none;
-    }
-    .drag-tile span {
-      font-size: 10px;
-      font-weight: 600;
-      color: var(--emerald);
-    }
+    .close-btn:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.3); }
     h1 {
       margin: 0;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
+      line-height: 1.25;
     }
     p {
-      margin: 4px 0 0;
-      font-size: 12px;
+      margin: 0;
+      font-size: 11.5px;
       color: var(--muted);
-      line-height: 1.4;
+      line-height: 1.38;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
     }
     .status {
-      width: 100%;
-      padding: 8px 10px;
-      border-radius: 10px;
+      flex: 1;
+      padding: 5px 9px;
+      border-radius: 8px;
       background: var(--surface);
       border: 1px solid var(--hairline);
       font-family: "Geist Mono", ui-monospace, monospace;
-      font-size: 11px;
+      font-size: 10.5px;
       color: var(--amber);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .status.granted {
-      border-color: rgba(74, 222, 128, 0.5);
-      background: rgba(74, 222, 128, 0.12);
+      border-color: rgba(74, 222, 128, 0.55);
+      background: rgba(74, 222, 128, 0.14);
       color: var(--emerald);
     }
-    .actions {
-      width: 100%;
-      display: flex;
-      gap: 8px;
-    }
     .btn {
-      flex: 1;
       border: 1px solid var(--hairline);
       background: var(--surface);
       color: var(--text);
       border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 11.5px;
+      padding: 5px 10px;
+      font-size: 11px;
       font-weight: 500;
       cursor: pointer;
+      white-space: nowrap;
     }
     .btn-primary {
       border: none;
@@ -147,26 +162,23 @@
 </head>
 <body>
   <div class="panel">
-    <div class="top" data-tauri-drag-region>
-      <span id="eyebrow" class="eyebrow">PERMISSÃO MACOS</span>
-      <button id="btn-close" class="close-btn" type="button">✕</button>
+    <div id="drag-tile" class="drag-tile" title="Clique, segure e arraste para a lista de permissões acima">
+      <img src="/assets/app-icon.png" alt="Jarvis" draggable="false" />
+      <span>Arraste ↑</span>
     </div>
 
-    <div>
-      <h1 id="heading">Arraste o ícone do Jarvis para a lista</h1>
-      <p id="desc">Segure o ícone abaixo e solte dentro da janela <strong>Ajustes do Sistema → Acessibilidade</strong>.</p>
-    </div>
-
-    <div id="drag-tile" class="drag-tile" title="Clique e arraste para a lista de permissões">
-      <img src="/assets/alien-logo.png" alt="Jarvis" draggable="false" />
-      <span>Arraste-me ↗</span>
-    </div>
-
-    <div id="status" class="status">Aguardando liberação nos Ajustes...</div>
-
-    <div class="actions">
-      <button id="btn-reopen" class="btn" type="button">Abrir Ajustes</button>
-      <button id="btn-move" class="btn btn-primary" style="display:none" type="button">Mover p/ Aplicativos</button>
+    <div class="body">
+      <div class="top" data-tauri-drag-region>
+        <span id="eyebrow" class="eyebrow">PERMISSÃO · ACESSIBILIDADE</span>
+        <button id="btn-close" class="close-btn" type="button">✕</button>
+      </div>
+      <h1 id="heading">Arraste o Jarvis para a lista acima</h1>
+      <p id="desc">Solte o ícone do app <strong>Jarvis</strong> dentro de <strong>Acessibilidade</strong> (ou ligue a chavinha correspondente na lista).</p>
+      <div class="footer">
+        <div id="status" class="status">Aguardando liberação...</div>
+        <button id="btn-reopen" class="btn" type="button">Ajustes</button>
+        <button id="btn-move" class="btn btn-primary" style="display:none" type="button">Mover p/ Apps</button>
+      </div>
     </div>
   </div>
 
@@ -181,14 +193,14 @@
     const btnMove = document.getElementById("btn-move");
 
     if (kind === "screen_recording") {
-      eyebrowEl.textContent = "GRAVAÇÃO DE TELA · MACOS";
+      eyebrowEl.textContent = "PERMISSÃO · GRAVAÇÃO DE TELA";
       headingEl.textContent = "Arraste o Jarvis para Gravação de Tela";
-      descEl.innerHTML = "Solte o ícone abaixo na lista de <strong>Gravação de Tela</strong> (para a Mini-TV PiP e OCR).";
+      descEl.innerHTML = "Solte o ícone na lista de <strong>Gravação de Tela</strong> acima (habilita a Mini-TV e a leitura visual da tela).";
     }
 
     function invokeTauri(cmd, args = {}) {
       const inv = window.__TAURI__?.core?.invoke;
-      if (inv) return inv(cmd, args).catch(() => null);
+      if (inv) return inv(cmd, args).catch((e) => { console.error(e); return null; });
       return Promise.resolve(null);
     }
 
@@ -197,7 +209,7 @@
       fetch("/api/desktop/permissions/open", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pane: kind, prompt: true }),
+        body: JSON.stringify({ pane: kind, prompt: false }),
       }).catch(() => {});
     });
 
@@ -207,7 +219,7 @@
       if (res) statusEl.textContent = String(res);
     });
 
-    // Native macOS NSDraggingSession of the real Jarvis.app bundle (via tauri-plugin-drag)
+    // Native macOS NSDraggingSession of the real Jarvis.app bundle (via drag crate)
     dragTile.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -220,21 +232,21 @@
         if (res.ok) {
           const p = await res.json();
           if (p.isTranslocated) {
-            btnMove.style.display = "block";
-            statusEl.textContent = "App aberto direto do DMG — clique em 'Mover p/ Aplicativos' primeiro.";
+            btnMove.style.display = "inline-block";
+            statusEl.textContent = "Abra de /Applications primeiro.";
           } else {
             btnMove.style.display = "none";
           }
           const ok = kind === "screen_recording" ? p.screenRecording === "granted" : p.accessibility === "granted";
           if (ok) {
             statusEl.classList.add("granted");
-            statusEl.textContent = "Liberado com sucesso ✓ Fechando guia...";
+            statusEl.textContent = "Liberado com sucesso ✓";
             setTimeout(() => invokeTauri("hide_drag_guide"), 1400);
             return;
           }
         }
       } catch {}
-      setTimeout(poll, 1100);
+      setTimeout(poll, 1000);
     }
     poll();
   </script>

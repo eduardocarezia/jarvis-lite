@@ -2,7 +2,29 @@
 
 Aplicativo local gratuito e open-source (**100% MIT + MPL-2.0**, zero AGPL, zero voz, zero assinatura, zero store) que conecta **Controle de PC em segundo plano**, **Google Chrome real (com Sidebar para mandar demandas ao seu harness)** e **WhatsApp local** a qualquer cliente de IA com suporte a **MCP** (Antigravity, Claude Desktop, Claude Code, Cursor, Windsurf, Codex, VS Code).
 
-## O que o Jarvis v1.1 entrega
+## Instalação rápida (1 linha · sem bloqueio do sistema)
+
+Os instaladores oficiais abaixo puxam automaticamente a release mais recente (`latest`) direto do GitHub, sem quarentena de navegador:
+
+- **macOS (Apple Silicon · zero Gatekeeper):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.sh | bash
+  ```
+- **Windows 10/11 (x64 · PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.ps1 | iex
+  ```
+  *(Para usar a versão portátil `.zip` sem instalador: `$env:JARVIS_PORTABLE="1"; irm https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.ps1 | iex`)*
+
+### Download manual (GitHub Releases)
+
+Se preferir baixar manualmente na aba [Releases](https://github.com/eduardocarezia/jarvis-lite/releases/latest):
+- **macOS (Apple Silicon):** `Jarvis-*-arm64.dmg` *(arraste `Jarvis.app` para `Aplicativos`; no primeiro acesso pelo navegador, use clique direito → **Abrir** ou rode `xattr -dr com.apple.quarantine /Applications/Jarvis.app`)*
+- **Windows (Instalador):** `Jarvis-*-x64-setup.exe` *(no aviso do SmartScreen, clique em **Mais informações → Executar assim mesmo**)*
+- **Windows (Portátil):** `Jarvis-*-win64-portable.zip`
+- **Kits Zero-Terminal para IA:** `jarvis-lite-kit-*-darwin-arm64.zip` e `jarvis-lite-kit-*-win32-x64.zip` (veja [`INSTALADOR.md`](./INSTALADOR.md))
+
+## O que o Jarvis v1.1.1 entrega
 
 1. **Controle de PC em Segundo Plano (5 Camadas Off-Focus · macOS 13+ & Windows 10/11):**
    - **Camada 0:** Protocolos diretos (`whatsmeow` no WhatsApp + Extensão Chrome MV3 em janela dedicada mantendo logins).
@@ -10,18 +32,18 @@ Aplicativo local gratuito e open-source (**100% MIT + MPL-2.0**, zero AGPL, zero
    - **Camada 2:** OCR offline nativo (`Apple Vision` pt-BR/en-US · `Windows.Media.Ocr`) + screenshots JPEG compactos com correção exata de Retina/DPI (`PerMonitorV2`).
    - **Camada 3:** Verificação pós-ação (diff visual ROI) + memória de estratégia por app (`app-strategies.json`).
    - **Camada 4 (Aprovação 1-Clique — Two-Phase Async MCP):** quando um app recusa controle em segundo plano, o Jarvis **nunca rouba seu foco silenciosamente** — acende o **Notch (macOS)** / **Jarvis Pill & Mini-TV (Windows)** pedindo 1 clique (*"Aprovar neste app por 15 min"* ou *"Só 1x"*).
-2. **Notch (macOS) + Bandeja/Pill (Windows) → Mini-TV PiP com Cursor Animado:**
-   - Clique no Notch ou no ícone da bandeja para abrir/fechar a **Mini-TV PiP** mostrando o stream ao vivo + **cursor animado do Jarvis** + botão **Parar Tudo** (atalho global `Cmd+Opt+Shift+Esc` / `Ctrl+Alt+Shift+Esc`).
-3. **Onboarding com Ícone Arrastável (macOS) + Instalação Guiada da Extensão Chrome pela Própria IA:**
-   - No macOS, ao clicar em *Liberar Acessibilidade* ou *Gravação de Tela*, abre os Ajustes + janela flutuante com **ícone nativo arrastável (`NSDraggingSession`)**.
-   - Após conectar sua IA em 1 clique, basta copiar o **Prompt Guiado**: sua própria IA usa o controle de PC do Jarvis para instalar a extensão no Chrome automaticamente (sem Chrome Web Store).
-4. **Sidebar no Chrome para Mandar Demandas ao seu Harness (`docs/HARNESS-BRIDGE-PROTOCOL.md`):**
-   - Scripts `.sh` (macOS/Linux) e `.ps1` (Windows) pré-formatados para **Claude Code**, **Codex CLI**, **Gemini CLI**, **OpenCode** e **Aider**.
+2. **Notch Nativo (macOS) + Bandeja/Pill (Windows) → Mini-TV PiP com Cursor Animado:**
+   - Notch integrado no topo do MacBook (ou Pill na bandeja do Windows) para acompanhar ações e abrir/fechar a **Mini-TV PiP** ao vivo com **cursor animado do Jarvis** + botão **Parar Tudo** (`Cmd+Opt+Shift+Esc` / `Ctrl+Alt+Shift+Esc`).
+3. **Interface Step-by-Step + Painel Nativo Swift 1-Grab + Assinatura Persistente (macOS):**
+   - Fluxo guiado passo a passo com logo oficial do Jarvis, painel nativo Swift com ícone arrastável em 1 gesto (`NSDraggingSession`) para liberar Acessibilidade/Gravação de Tela e **assinatura persistente** que preserva as permissões TCC entre futuras atualizações.
+   - Instalação da extensão Chrome em **1 clique com failover automático** (e prompt guiado de backup pela própria IA).
+4. **Sidebar no Chrome + Bridge Antigravity App (`docs/HARNESS-BRIDGE-PROTOCOL.md`):**
+   - Integração nativa em 3 camadas com o **Antigravity (App)** no macOS e Windows, além de bridges prontos `.sh`/`.ps1` para **Claude Code**, **Codex CLI**, **Gemini CLI**, **OpenCode** e **Aider**.
    - Protocolo aberto + prompt pronto para a própria IA criar bridges customizados para qualquer outro harness.
 5. **Protocolo de Gravação Compactada de Revisão via FFmpeg (`docs/RECORDING-PROTOCOL.md`):**
    - Grava somente durante atividade real (`libx264 -crf 32`, `<= 960px`, ~0,5–1,5 MB/min) com linha do tempo clicável no painel e retenção automática (500 MB / 14 dias).
 6. **Segurança Local P0:**
-   - Escudo anti-CSWSH/CSRF (`Sec-Fetch-Site` + `Origin` + token local obrigatório em `/api/*`, `/ws/*`, `/ws/pip` e `/mcp`).
+   - Escudo anti-CSWSH/CSRF (`Sec-Fetch-Site` + `Origin` + token local obrigatório em `/api/*`, `/ws/*`, `/ws/pip` e `/mcp`, incluindo proteção anti-CSRF no restart).
    - Hard Denylist imutável bloqueando Terminais, PowerShell, Registro e cofres de senha + 22 bancos/carteiras BR pré-bloqueados no Chrome + `allowJsEval: false` + WhatsApp em modo leitura por padrão (`allowSend: false`).
 
 ## Arquitetura (`Frontend -> Backend -> Serviços`)
@@ -42,5 +64,5 @@ pnpm start -- --open
 
 ## Empacotamento (`.dmg` macOS & `.exe` Windows)
 
-- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.1.0-arm64.dmg`
-- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.1.0-x64-setup.exe` + `Jarvis-1.1.0-win64-portable.zip`
+- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.1.1-arm64.dmg`
+- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.1.1-x64-setup.exe` + `Jarvis-1.1.1-win64-portable.zip`

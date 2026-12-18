@@ -145,6 +145,7 @@ async function main() {
         hub.sendToExtension({ type: "harness_started", run });
       },
       onChunk: (runId, stream, chunk) => {
+        hub.broadcastPanelEvent({ type: "harness_chunk", runId, stream, chunk });
         hub.sendToExtension({ type: "harness_chunk", runId, stream, chunk });
       },
       onDone: (run) => {
@@ -254,6 +255,19 @@ async function main() {
 
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
+
+  const parentPid = Number(process.env.JARVIS_PARENT_PID || "0");
+  if (Number.isFinite(parentPid) && parentPid > 1) {
+    const watchdog = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        clearInterval(watchdog);
+        void shutdown();
+      }
+    }, 2500);
+    watchdog.unref();
+  }
 }
 
 main().catch((err) => {

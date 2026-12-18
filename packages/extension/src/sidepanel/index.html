@@ -3,16 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jarvis in Chrome</title>
+  <title>Jarvis</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="header">
     <div class="brand">
-      <span id="status-dot" class="dot offline"></span>
-      <div>
+      <img class="brand-logo" src="../icons/icon-128.png" alt="Jarvis" />
+      <div class="brand-copy">
         <div class="title">Jarvis</div>
-        <div id="status-text" class="subtitle">Conectando...</div>
+        <div class="subtitle-row">
+          <span id="status-dot" class="dot offline"></span>
+          <span id="status-text" class="subtitle">Conectando...</span>
+        </div>
       </div>
     </div>
     <div class="header-actions">
@@ -38,21 +41,21 @@
     </div>
   </div>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="harness" type="button">Demandas</button>
-    <button class="tab" data-tab="activity" type="button">Atividade <span id="activity-count" class="badge">0</span></button>
-    <button class="tab" data-tab="permissions" type="button">Proteção</button>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="harness" role="tab" aria-selected="true" type="button">Demandas</button>
+    <button class="tab" data-tab="activity" role="tab" aria-selected="false" type="button">Atividade <span id="activity-count" class="badge">0</span></button>
+    <button class="tab" data-tab="permissions" role="tab" aria-selected="false" type="button">Proteção</button>
   </nav>
 
-  <!-- TAB 1: DEMANDA DIRETA PRO HARNESS -->
+  <!-- TAB 1: DEMANDA DIRETA PRO ASSISTENTE -->
   <section id="view-harness" class="view active">
     <div class="section">
       <div class="row-between">
-        <label class="label" for="select-bridge">Harness de destino</label>
+        <label class="label" for="select-bridge">Assistente</label>
         <button id="btn-refresh-bridges" class="link-btn" type="button">Atualizar</button>
       </div>
-      <select id="select-bridge" class="input"></select>
-      <div id="bridge-hint" class="muted mono"></div>
+      <select id="select-bridge" class="input select"></select>
+      <div id="bridge-hint" class="muted"></div>
     </div>
 
     <div class="section">
@@ -64,7 +67,7 @@
       </label>
       <div class="row-actions">
         <button id="btn-send-demand" class="btn-primary" type="button">Enviar demanda</button>
-        <button id="btn-cancel-demand" class="btn-danger hidden" type="button">Parar execução</button>
+        <button id="btn-cancel-demand" class="btn-danger hidden" type="button">Parar</button>
       </div>
     </div>
 
@@ -73,14 +76,17 @@
         <span class="label">Resposta ao vivo</span>
         <span id="run-status-pill" class="pill hidden">Executando</span>
       </div>
-      <pre id="harness-output" class="terminal-box">Nenhuma demanda enviada ainda. Escolha seu harness acima ou crie um bridge para qualquer outra IA.</pre>
+      <pre id="harness-output" class="terminal-box">Nenhuma demanda enviada ainda. Escolha seu assistente acima e escreva o que precisa.</pre>
     </div>
 
-    <div class="section footer-bridge">
-      <div class="muted">Não usa nenhum dos harnesses acima?</div>
-      <button id="btn-copy-bridge-prompt" class="btn-ghost full" type="button">Copiar prompt para minha IA criar o bridge</button>
-      <div id="bridge-copy-msg" class="ok-msg"></div>
-    </div>
+    <details class="section advanced footer-bridge">
+      <summary class="disclosure-summary">Usa outra IA?</summary>
+      <div class="disclosure-body">
+        <div class="muted">Peça para sua IA criar uma conexão personalizada seguindo o protocolo local do Jarvis.</div>
+        <button id="btn-copy-bridge-prompt" class="btn-ghost full" type="button">Copiar prompt p/ conectar outra IA</button>
+        <div id="bridge-copy-msg" class="ok-msg"></div>
+      </div>
+    </details>
   </section>
 
   <!-- TAB 2: ATIVIDADE & ABAS -->
@@ -102,7 +108,7 @@
   <section id="view-permissions" class="view">
     <div class="section">
       <label class="label" for="select-mode">Política de sites</label>
-      <select id="select-mode" class="input">
+      <select id="select-mode" class="input select">
         <option value="allow_all">Permitir todos (exceto bloqueados)</option>
         <option value="allowlist_only">Somente lista permitida</option>
       </select>
@@ -121,16 +127,18 @@
     </div>
 
     <details class="section advanced">
-      <summary class="label">Conexão avançada (MCP)</summary>
-      <label class="label" for="input-bridge-url">Endereço local</label>
-      <div class="row-inline">
-        <input id="input-bridge-url" class="input mono" type="text" />
-        <button id="btn-save-bridge" class="btn-ghost" type="button">Reconectar</button>
-      </div>
-      <label class="label" for="input-mcp-url">Endpoint MCP</label>
-      <div class="row-inline">
-        <input id="input-mcp-url" class="input mono" type="text" readonly />
-        <button id="btn-copy-mcp" class="btn-ghost" type="button">Copiar</button>
+      <summary class="disclosure-summary">Conexão avançada</summary>
+      <div class="disclosure-body">
+        <label class="label" for="input-bridge-url">Endereço local</label>
+        <div class="row-inline">
+          <input id="input-bridge-url" class="input mono" type="text" />
+          <button id="btn-save-bridge" class="btn-ghost" type="button">Reconectar</button>
+        </div>
+        <label class="label" for="input-mcp-url">Endpoint MCP</label>
+        <div class="row-inline">
+          <input id="input-mcp-url" class="input mono" type="text" readonly />
+          <button id="btn-copy-mcp" class="btn-ghost" type="button">Copiar</button>
+        </div>
       </div>
     </details>
   </section>

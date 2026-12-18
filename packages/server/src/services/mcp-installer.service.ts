@@ -97,6 +97,7 @@ export function parseJsoncSafe(raw: string): unknown {
 
 export interface McpInstallerOptions {
   homeDir?: string;
+  userHome?: string;
   extensionDir?: string;
   mcpUrl: string;
   port: number;
@@ -128,7 +129,7 @@ export class McpInstallerService {
   private readonly liveClients = new Map<string, ConnectedMcpClientInfo>();
 
   constructor(opts: McpInstallerOptions) {
-    this.userHome = os.homedir();
+    this.userHome = opts.userHome ?? os.homedir();
     this.homeDir = opts.homeDir ?? resolveDefaultJarvisHome();
     this.mcpUrl = opts.mcpUrl;
     this.port = opts.port;
@@ -259,6 +260,8 @@ export class McpInstallerService {
     const h = this.userHome;
     const localAppData = process.env.LOCALAPPDATA || path.join(h, "AppData", "Local");
     const appData = process.env.APPDATA || path.join(h, "AppData", "Roaming");
+    const programFiles = process.env.PROGRAMFILES || "C:\\Program Files";
+    const programFilesX86 = process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
 
     const winClaudeMsix = this.detectWindowsClaudeMsixConfigPath(localAppData);
     const classicWinClaude = path.join(appData, "Claude", "claude_desktop_config.json");
@@ -279,13 +282,20 @@ export class McpInstallerService {
     return [
       {
         id: "antigravity",
-        name: "Antigravity",
+        name: "Antigravity (App)",
         transport: "http",
         configPath: path.join(h, ".gemini", "antigravity", "mcp_config.json"),
         detectPaths: [
           path.join(h, ".gemini", "antigravity"),
+          path.join(h, ".gemini", "antigravity-cli"),
           "/Applications/Antigravity.app",
+          path.join(h, "Applications", "Antigravity.app"),
+          path.join(h, ".local", "bin", "agy"),
           path.join(localAppData, "Programs", "Antigravity", "Antigravity.exe"),
+          path.join(localAppData, "Antigravity", "Antigravity.exe"),
+          path.join(programFiles, "Antigravity", "Antigravity.exe"),
+          path.join(programFilesX86, "Antigravity", "Antigravity.exe"),
+          path.join(localAppData, "agy", "bin", "agy.exe"),
         ],
         rootKey: "mcpServers",
         urlField: "serverUrl",
@@ -368,7 +378,7 @@ export class McpInstallerService {
 
   private matchesLiveClient(specId: McpClientId): ConnectedMcpClientInfo | undefined {
     const patterns: Record<McpClientId, string[]> = {
-      antigravity: ["antigravity", "agy"],
+      antigravity: ["antigravity", "agy", "gemini-coder"],
       claude_desktop: ["claude-ai", "claude desktop", "claude"],
       claude_code: ["claude-code", "claude code"],
       cursor: ["cursor"],

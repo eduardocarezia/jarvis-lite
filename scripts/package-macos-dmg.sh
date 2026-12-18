@@ -27,7 +27,7 @@ for cmd in node pnpm go cargo swift hdiutil codesign shasum ditto; do
   fi
 done
 
-VERSION="$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1],'utf8')).version || '1.1.0');" "${REPO_ROOT}/package.json")"
+VERSION="$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1],'utf8')).version || '1.1.1');" "${REPO_ROOT}/package.json")"
 ARCH="$(uname -m)"
 DMG_ARCH="${ARCH}"
 if [[ "${ARCH}" == "arm64" || "${ARCH}" == "aarch64" ]]; then
@@ -78,11 +78,109 @@ NODE_SRC="${JARVIS_NODE_BIN:-${JARVIS_LITE_NODE_BIN:-$(command -v node)}}"
 cp "${NODE_SRC}" "${APP_MACOS}/jarvis-node"
 chmod 755 "${APP_MACOS}/jarvis-node"
 
-# 4. Sign nested executables and outer Jarvis.app
+# 4. Sign nested executables and outer Jarvis.app with a persistent identity so macOS TCC
+# preserves Accessibility & Screen Recording permissions across updates (ZERO password prompts for user or client!).
+# Priority:
+#   1) APPLE_SIGNING_IDENTITY (Apple Developer ID)
+#   2) Dedicated auto-unlocked build keychain (~/.config/jarvis-signing/jarvis-build.keychain-db)
+#      using a persistent self-signed Code Signing cert ("Jarvis Persistent Signing")
+#   3) Fallback ad-hoc "-" (only if openssl/security unavailable)
 echo "[package-macos-dmg] [4/5] Signing nested binaries and Jarvis.app..."
-SIGN_ID="${APPLE_SIGNING_IDENTITY:--}"
+SIGN_ID="${APPLE_SIGNING_IDENTITY:-}"
+SIGN_MODE="adhoc"
+SIGN_KEYCHAIN=""
+
+if [[ -n "${SIGN_ID}" ]]; then
+  SIGN_MODE="developer-id"
+elif [[ -z "${CI:-}" ]]; then
+  SIGN_DIR="${HOME}/.config/jarvis-signing"
+  BUILD_KC="${SIGN_DIR}/jarvis-build.keychain-db"
+  PASS_FILE="${SIGN_DIR}/keychain.pass"
+  CERT_CN="Jarvis Persistent Signing"
+  mkdir -p "${SIGN_DIR}"
+  chmod 700 "${SIGN_DIR}"
+
+  if [[ ! -f "${PASS_FILE}" ]]; then
+    openssl rand -hex 24 > "${PASS_FILE}"
+    chmod 600 "${PASS_FILE}"
+  fi
+  KC_PASS="$(cat "${PASS_FILE}")"
+
+  if [[ ! -f "${BUILD_KC}" ]]; then
+    echo "[package-macos-dmg]   Criando certificado local persistente '${CERT_CN}' (1 única vez, sem senha pro usuário)..."
+    CERT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/jarvis-cert.XXXXXX")"
+    cat > "${CERT_TMP}/ext.cnf" <<EOF
+[req]
+distinguished_name = dn
+x509_extensions = codesign
+prompt = no
+[dn]
+CN = ${CERT_CN}
+O = Automatiza AI
+[codesign]
+keyUsage = digitalSignature
+extendedKeyUsage = codeSigning
+basicConstraints = CA:FALSE
+EOF
+    openssl req -x509 -newkey rsa:2048 -nodes \
+      -keyout "${CERT_TMP}/key.pem" \
+      -out "${CERT_TMP}/cert.pem" \
+      -days 3650 \
+      -config "${CERT_TMP}/ext.cnf" >/dev/null 2>&1
+    if ! openssl pkcs12 -export -legacy \
+      -inkey "${CERT_TMP}/key.pem" \
+      -in "${CERT_TMP}/cert.pem" \
+      -out "${CERT_TMP}/identity.p12" \
+      -passout "pass:${KC_PASS}" >/dev/null 2>&1; then
+      openssl pkcs12 -export \
+        -inkey "${CERT_TMP}/key.pem" \
+        -in "${CERT_TMP}/cert.pem" \
+        -out "${CERT_TMP}/identity.p12" \
+        -passout "pass:${KC_PASS}" >/dev/null 2>&1
+    fi
+
+    security create-keychain -p "${KC_PASS}" "${BUILD_KC}"
+    security set-keychain-settings -lut 21600 "${BUILD_KC}"
+    security unlock-keychain -p "${KC_PASS}" "${BUILD_KC}"
+    security import "${CERT_TMP}/identity.p12" -k "${BUILD_KC}" -P "${KC_PASS}" -T /usr/bin/codesign >/dev/null
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KC_PASS}" "${BUILD_KC}" >/dev/null
+    rm -rf "${CERT_TMP}"
+  else
+    security unlock-keychain -p "${KC_PASS}" "${BUILD_KC}"
+  fi
+
+  LOCAL_HASH="$(security find-identity -p codesigning "${BUILD_KC}" 2>/dev/null | grep "${CERT_CN}" | head -n 1 | awk '{print $2}' || true)"
+  if [[ -n "${LOCAL_HASH}" ]]; then
+    SIGN_ID="${LOCAL_HASH}"
+    SIGN_MODE="self-signed"
+    SIGN_KEYCHAIN="${BUILD_KC}"
+    echo "[package-macos-dmg]   Assinando com certificado persistente '${CERT_CN}' (${SIGN_ID}) — TCC preservado entre updates!"
+  else
+    SIGN_ID="-"
+    SIGN_MODE="adhoc"
+  fi
+else
+  SIGN_ID="-"
+  SIGN_MODE="adhoc"
+fi
+
 SIGN_FLAGS=(--force --sign "${SIGN_ID}")
-if [[ "${SIGN_ID}" != "-" ]]; then
+if [[ -n "${SIGN_KEYCHAIN}" ]]; then
+  SIGN_FLAGS+=(--keychain "${SIGN_KEYCHAIN}")
+  ORIG_KEYCHAINS=()
+  while IFS= read -r line; do
+    kc="$(echo "${line}" | sed 's/^[[:space:]]*"//;s/"[[:space:]]*$//')"
+    [[ -n "${kc}" ]] && ORIG_KEYCHAINS+=("${kc}")
+  done < <(security list-keychains -d user)
+  security list-keychains -d user -s "${SIGN_KEYCHAIN}" "${ORIG_KEYCHAINS[@]}"
+  restore_keychains() {
+    if [[ ${#ORIG_KEYCHAINS[@]} -gt 0 ]]; then
+      security list-keychains -d user -s "${ORIG_KEYCHAINS[@]}" 2>/dev/null || true
+    fi
+  }
+  trap restore_keychains EXIT
+fi
+if [[ "${SIGN_MODE}" == "developer-id" ]]; then
   SIGN_FLAGS+=(--options runtime --timestamp)
 fi
 
@@ -92,6 +190,11 @@ codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-lite-whatsapp"
 codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-desktop-macos"
 codesign "${SIGN_FLAGS[@]}" "${APP_PATH}"
 codesign --verify --deep --strict "${APP_PATH}"
+if [[ -n "${SIGN_KEYCHAIN}" ]]; then
+  restore_keychains
+  trap - EXIT
+fi
+echo "[package-macos-dmg]   Designated requirement: $(codesign -dr - "${APP_PATH}" 2>&1 | tail -n 1)"
 
 # Smoke-test bundled runtime & desktop helper cleanly
 BUNDLED_VER="$(cd /tmp && env -i PATH=/usr/bin:/bin "${APP_MACOS}/jarvis-node" "${APP_RUNTIME}/server.mjs" --version)"

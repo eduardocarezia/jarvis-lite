@@ -106,9 +106,10 @@ export function resolveDesktopIpcEndpoint(homeDir: string): string {
     const hash = crypto.createHash("sha256").update(homeDir.toLowerCase()).digest("hex").slice(0, 12);
     return `\\\\.\\pipe\\jarvis-desktop-${hash}`;
   }
-  // Keep Unix socket path short (< 104 bytes limit on macOS sun_path!)
+  // Keep Unix socket path short (< 104 bytes limit on macOS sun_path!) and outside $TMPDIR
+  // so Node tools that fs.watch($TMPDIR) (like Claude Code) never choke on a .sock inode!
   const hash = crypto.createHash("sha256").update(homeDir).digest("hex").slice(0, 12);
-  return path.join(os.tmpdir(), `jarvis-desk-${hash}.sock`);
+  return path.join("/tmp", `jarvis-desk-${hash}.sock`);
 }
 
 export function buildJarvisPaths(explicitHomeDir?: string): JarvisPaths {

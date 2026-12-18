@@ -217,7 +217,10 @@ export function createLiteServer(opts: LiteServerOptions): {
     // Issues HttpOnly SameSite=Strict session cookie on loopback page load so panel fetches work cleanly without exposing secrets cross-site!
     const isProtectedEndpoint = pathname === "/mcp" || pathname === "/mcp/" || pathname.startsWith("/api/");
     if (!isProtectedEndpoint && panelDir && req.method === "GET") {
-      const check = security.validateHttpRequest(req, url, port, { requireToken: false });
+      const check = security.validateHttpRequest(req, url, port, {
+        requireToken: false,
+        allowTopLevelNavigate: true,
+      });
       if (!check.ok) {
         sendJson(res, check.status, { error: check.reason });
         return;
@@ -333,12 +336,17 @@ export function createLiteServer(opts: LiteServerOptions): {
       }
 
       if (pathname === "/api/desktop/permissions/open" && req.method === "POST") {
-        const body = await readJsonBody<{ pane?: "accessibility" | "screen_recording"; prompt?: boolean }>(req);
+        const body = await readJsonBody<{
+          pane?: "accessibility" | "screen_recording";
+          prompt?: boolean;
+          showDragGuide?: boolean;
+        }>(req);
         const pane = body.pane === "screen_recording" ? "screen_recording" : "accessibility";
         const perms = await desktop.refreshPermissions({
           openSettings: pane,
-          promptAccessibility: pane === "accessibility" && body.prompt !== false,
-          promptScreenRecording: pane === "screen_recording" && body.prompt !== false,
+          showDragGuide: body.showDragGuide !== false,
+          promptAccessibility: pane === "accessibility" && body.prompt === true,
+          promptScreenRecording: pane === "screen_recording" && body.prompt === true,
         });
         sendJson(res, 200, perms);
         return;
@@ -377,7 +385,7 @@ export function createLiteServer(opts: LiteServerOptions): {
       }
 
       // ---- Harness Bridges (Chrome Sidebar -> Local AI Harness) ----
-      if (pathname === "/api/harness/bridges" && req.method === "GET") {
+      if ((pathname === "/api/harness/bridges" || pathname === "/api/harnesses") && req.method === "GET") {
         sendJson(res, 200, {
           bridgesDir: harness.getBridgesDir(),
           protocolPath: harness.getProtocolPath(),
@@ -506,6 +514,105 @@ export function createLiteServer(opts: LiteServerOptions): {
         return;
       }
 
+      if (pathname === "/api/chrome/auto-install" && req.method === "POST") {
+        const body = await readJsonBody<{ bridgeId?: string; openBrowser?: boolean; autoFallback?: boolean }>(req);
+        const { all: bridges, ready: orderedReady, headlessReady } = harness.getChromeAutoInstallCandidates();
+
+        const chosen = body.bridgeId
+          ? bridges.find((b) => b.id === body.bridgeId)
+          : orderedReady[0];
+        if (!chosen) {
+          sendJson(res, 400, {
+            ok: false,
+            error:
+              "Nenhum harness local encontrado (Antigravity (App), Claude Code, Codex CLI, Gemini CLI). Instale um deles ou use 'Copiar prompt' na sua IA.",
+          });
+          return;
+        }
+
+        const bridgeToMcpClient: Partial<Record<string, McpClientId>> = {
+          "antigravity-app": "antigravity",
+          "claude-code": "claude_code",
+          "codex-cli": "codex",
+        };
+        const syncMcpFor = (bridgeId: string) => {
+          const mcpClientId = bridgeToMcpClient[bridgeId];
+          if (mcpClientId) {
+            try {
+              installer.configureClient(mcpClientId);
+            } catch {
+              // Non-fatal
+            }
+          }
+        };
+
+        let browserInfo = { ok: true, browser: "Chrome" };
+        if (body.openBrowser !== false) {
+          browserInfo = await installer.openChromeExtensions().catch(() => ({ ok: false, browser: "Chrome" }));
+        }
+
+        const prompt = harness.buildChromeAutoInstallPrompt(installer.getExtensionDir());
+        const remainingFallbacks =
+          body.autoFallback === false ? [] : headlessReady.filter((b) => b.id !== chosen.id);
+
+        const launchWithFallback = async (
+          targetBridge: (typeof bridges)[number],
+          fallbacks: Array<(typeof bridges)[number]>,
+          preludePrefix = "",
+          fallbackFrom?: string,
+        ) => {
+          syncMcpFor(targetBridge.id);
+          const extraEnv: Record<string, string> = {};
+          let preludeLog = preludePrefix;
+
+          if (targetBridge.id === "claude-code") {
+            const deadProxy = await harness.detectDeadClaudeLocalProxy();
+            if (deadProxy) {
+              extraEnv.JARVIS_CLAUDE_BYPASS_PROXY = "1";
+              preludeLog += `⚠ Proxy local do Claude Code (${deadProxy}) está offline — conectando direto na API da Anthropic...\n`;
+            }
+          }
+
+          return harness.startRun({
+            bridgeId: targetBridge.id,
+            prompt,
+            extraEnv,
+            preludeLog: preludeLog || undefined,
+            fallbackFrom,
+            onFinished: (finishedRun) => {
+              const shouldFallback = finishedRun.status === "error" && !hub.isExtensionConnected() && fallbacks.length > 0;
+              if (shouldFallback) {
+                const [nextBridge, ...rest] = fallbacks;
+                if (!nextBridge) return;
+                const reason = finishedRun.friendlyError || finishedRun.error || "Falha ao executar";
+                const fbPrelude = `⚠ ${reason}\n↻ Tentando automaticamente com ${nextBridge.name}...\n\n`;
+                void launchWithFallback(nextBridge, rest, fbPrelude, targetBridge.name).then((nextRun) => {
+                  hub.broadcastPanelEvent({
+                    type: "harness_failover",
+                    fromRunId: finishedRun.runId,
+                    toRunId: nextRun.runId,
+                    fromName: targetBridge.name,
+                    toName: nextBridge.name,
+                    reason,
+                  });
+                });
+              }
+            },
+          });
+        };
+
+        const run = await launchWithFallback(chosen, remainingFallbacks);
+        sendJson(res, 200, {
+          ok: true,
+          run,
+          bridgeId: chosen.id,
+          bridgeName: chosen.name,
+          browser: browserInfo.browser,
+          extensionDir: installer.getExtensionDir(),
+        });
+        return;
+      }
+
       if (pathname === "/api/chrome/reveal-extension" && req.method === "POST") {
         const opened = await installer.revealExtensionFolder();
         sendJson(res, 200, { ok: opened, extensionDir: installer.getExtensionDir() });
@@ -577,7 +684,7 @@ export function createLiteServer(opts: LiteServerOptions): {
         return;
       }
 
-      if (pathname === "/api/mcp/configure" && req.method === "POST") {
+      if ((pathname === "/api/mcp/configure" || pathname === "/api/mcp/install") && req.method === "POST") {
         const body = await readJsonBody<{ clientId?: McpClientId }>(req);
         if (!body.clientId) {
           sendJson(res, 400, { error: "clientId é obrigatório." });

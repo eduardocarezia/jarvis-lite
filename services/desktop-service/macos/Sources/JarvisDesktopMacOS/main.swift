@@ -22,6 +22,11 @@ func handleRpc(_ req: RpcRequestEnvelope) async -> RpcResponseEnvelope {
         case "permissions":
             if let openPane = p["openSettings"]?.stringValue, !openPane.isEmpty {
                 _ = PermissionsService.openSystemSettings(pane: openPane)
+                if p["showDragGuide"]?.boolValue == true {
+                    await MainActor.run {
+                        DragGuidePanelController.shared.show(pane: openPane)
+                    }
+                }
             }
             if let resetKind = p["resetKind"]?.stringValue, !resetKind.isEmpty {
                 _ = PermissionsService.resetTcc(kind: resetKind)
@@ -30,6 +35,19 @@ func handleRpc(_ req: RpcRequestEnvelope) async -> RpcResponseEnvelope {
             let promptScr = p["promptScreenRecording"]?.boolValue ?? false
             let payload = PermissionsService.check(promptAccessibility: promptAx, promptScreenRecording: promptScr)
             return RpcResponseEnvelope(id: req.id, ok: true, result: try encodeToAnyCodable(payload), error: nil)
+
+        case "show_drag_guide":
+            let pane = p["pane"]?.stringValue ?? "accessibility"
+            await MainActor.run {
+                DragGuidePanelController.shared.show(pane: pane)
+            }
+            return RpcResponseEnvelope(id: req.id, ok: true, result: AnyCodable(["shown": true]), error: nil)
+
+        case "hide_drag_guide":
+            await MainActor.run {
+                DragGuidePanelController.shared.close()
+            }
+            return RpcResponseEnvelope(id: req.id, ok: true, result: AnyCodable(["shown": false]), error: nil)
 
         case "list_windows":
             let windows = WindowAndCaptureService.listWindows(
@@ -192,5 +210,7 @@ if stdioMode || socketPath == nil {
     }
     intSrc.resume()
 
-    RunLoop.main.run()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.run()
 }

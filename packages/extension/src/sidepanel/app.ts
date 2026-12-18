@@ -14,6 +14,13 @@ import {
   type TabInfo,
 } from "@jarvis-lite/shared";
 
+interface BridgeMetaView {
+  badge?: string;
+  statusLabel?: string;
+  executionMode?: string;
+  headlessReady?: boolean;
+}
+
 const STORAGE_BRIDGE_URL_KEY = "jarvisBridgeUrl";
 const STORAGE_TOKEN_KEY = "jarvisGatewayToken";
 const STORAGE_BRIDGE_ID_KEY = "jarvisPreferredHarnessId";
@@ -77,6 +84,10 @@ function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function bridgeMeta(b: HarnessBridgeDescriptor): BridgeMetaView {
+  return b as unknown as BridgeMetaView;
+}
+
 function authHeaders(withJson = false): Record<string, string> {
   const h: Record<string, string> = {};
   if (gatewayToken) h.Authorization = `Bearer ${gatewayToken}`;
@@ -100,16 +111,16 @@ function updateStatus(): void {
 
   if (!bridgeOnline) {
     statusDot.classList.add("offline");
-    statusText.textContent = "Jarvis offline";
+    statusText.textContent = "Offline";
   } else if (isPaused) {
     statusDot.classList.add("paused");
-    statusText.textContent = "Pausado pelo usuário";
+    statusText.textContent = "Pausado";
   } else if (extensionConnected) {
     statusDot.classList.add("connected");
-    statusText.textContent = "Chrome conectado · MCP ativo";
+    statusText.textContent = "Conectado";
   } else {
     statusDot.classList.add("paused");
-    statusText.textContent = "Conectando ao Jarvis...";
+    statusText.textContent = "Conectando...";
   }
 
   pauseLabel.textContent = isPaused ? "Retomar" : "Pausar";
@@ -126,22 +137,36 @@ function updateStatus(): void {
 function renderBridges(): void {
   const prev = selectBridge.value;
   if (bridges.length === 0) {
-    selectBridge.innerHTML = `<option value="">Nenhum bridge encontrado</option>`;
-    bridgeHint.textContent = "Abra o aplicativo Jarvis para gerar os bridges pré-configurados.";
+    selectBridge.innerHTML = `<option value="">Nenhum assistente encontrado</option>`;
+    bridgeHint.textContent = "Abra o aplicativo Jarvis para carregar seus assistentes locais.";
     return;
   }
-  selectBridge.innerHTML = bridges
+
+  const ready = bridges.filter((b) => b.available);
+  const unavailable = bridges.filter((b) => !b.available);
+  const ordered = [...ready, ...unavailable];
+
+  selectBridge.innerHTML = ordered
     .map((b) => {
-      const tag = b.kind === "custom" ? " [custom]" : b.available ? " ✓" : " (CLI ausente)";
-      return `<option value="${esc(b.id)}">${esc(b.name)}${tag}</option>`;
+      const meta = bridgeMeta(b);
+      if (b.available) {
+        const suffix = meta.executionMode === "app" ? " (abre o app)" : "";
+        return `<option value="${esc(b.id)}">${esc(b.name)}${suffix}</option>`;
+      }
+      return `<option value="${esc(b.id)}">${esc(b.name)} (não instalado)</option>`;
     })
     .join("");
 
-  if (prev && bridges.some((b) => b.id === prev)) {
+  if (prev && ordered.some((b) => b.id === prev)) {
     selectBridge.value = prev;
-  } else {
-    const firstAvailable = bridges.find((b) => b.available) ?? bridges[0];
-    if (firstAvailable) selectBridge.value = firstAvailable.id;
+  } else if (ready.length > 0) {
+    const preferred =
+      ready.find((b) => b.id === "antigravity-app" && bridgeMeta(b).headlessReady !== false) ??
+      ready.find((b) => b.id === "antigravity-app") ??
+      ready[0];
+    if (preferred) selectBridge.value = preferred.id;
+  } else if (ordered[0]) {
+    selectBridge.value = ordered[0].id;
   }
   updateBridgeHint();
 }
@@ -152,9 +177,16 @@ function updateBridgeHint(): void {
     bridgeHint.textContent = "";
     return;
   }
-  bridgeHint.textContent = sel.available
-    ? `${sel.description}`
-    : `CLI '${sel.cliCommand || sel.id}' não encontrado no PATH. Escolha outro ou crie um bridge para sua IA.`;
+  const meta = bridgeMeta(sel);
+  if (sel.available) {
+    const suffix = meta.badge ? ` · ${meta.badge}` : "";
+    bridgeHint.textContent = `${sel.description}${suffix}`;
+  } else {
+    bridgeHint.textContent =
+      meta.statusLabel === "Não instalado"
+        ? `${sel.name} não foi detectado neste computador. Escolha outro assistente pronto acima.`
+        : `Assistente '${sel.name}' não detectado. Escolha outro pronto acima ou conecte sua IA abaixo.`;
+  }
 }
 
 function setRunningUi(running: boolean, statusLabel?: string): void {
@@ -313,11 +345,11 @@ chrome.runtime.onMessage.addListener((message) => {
     if (!activeRunId || run.runId === activeRunId) {
       activeRunId = null;
       if (run.error) {
-        harnessOutput.textContent += `\n\n[Erro] ${run.error}`;
+        harnessOutput.textContent += `\n\n[Erro] ${run.friendlyError || run.error}`;
       } else if (!harnessOutput.textContent?.trim() && run.output) {
         harnessOutput.textContent = run.output;
       }
-      setRunningUi(false, run.status === "done" ? "Concluído ✓" : run.status === "cancelled" ? "Parado" : "Erro");
+      setRunningUi(false, run.status === "done" ? "Concluído" : run.status === "cancelled" ? "Parado" : "Erro");
     }
   }
 });
@@ -326,7 +358,11 @@ chrome.runtime.onMessage.addListener((message) => {
 document.querySelectorAll<HTMLButtonElement>(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     const tab = btn.dataset.tab;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".tab").forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    });
     document.getElementById("view-harness")!.classList.toggle("active", tab === "harness");
     document.getElementById("view-activity")!.classList.toggle("active", tab === "activity");
     document.getElementById("view-permissions")!.classList.toggle("active", tab === "permissions");
@@ -389,7 +425,7 @@ btnCopyBridgePrompt.addEventListener("click", async () => {
     bridgeCreatorPrompt ||
     "Leia o arquivo HARNESS-BRIDGE-PROTOCOL.md dentro da pasta bridges do Jarvis e crie um bridge para o meu harness atual.";
   await navigator.clipboard.writeText(text);
-  bridgeCopyMsg.textContent = "Prompt copiado! Cole na sua IA para criar o bridge automaticamente.";
+  bridgeCopyMsg.textContent = "Prompt copiado! Cole na sua IA para criar a conexão.";
   setTimeout(() => {
     bridgeCopyMsg.textContent = "";
   }, 3500);
@@ -446,7 +482,7 @@ btnSaveBridge.addEventListener("click", async () => {
 
 btnCopyMcp.addEventListener("click", async () => {
   await navigator.clipboard.writeText(inputMcpUrl.value);
-  btnCopyMcp.textContent = "Copiado!";
+  btnCopyMcp.textContent = "Copiado";
   setTimeout(() => {
     btnCopyMcp.textContent = "Copiar";
   }, 1500);
@@ -465,7 +501,7 @@ btnSavePerms.addEventListener("click", async () => {
     body: JSON.stringify(payload),
   });
   if (res.ok) {
-    savedMsg.textContent = "Salvo ✓";
+    savedMsg.textContent = "Salvo";
     setTimeout(() => {
       savedMsg.textContent = "";
     }, 2000);

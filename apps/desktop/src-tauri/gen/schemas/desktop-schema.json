@@ -177,6 +177,114 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the allow_desktop_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-allow-desktop-foreground",
+          "markdownDescription": "Enables the allow_desktop_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_drag_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-drag-guide",
+          "markdownDescription": "Enables the hide_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-pip-window",
+          "markdownDescription": "Enables the hide_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the move_to_applications command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-move-to-applications",
+          "markdownDescription": "Enables the move_to_applications command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_drag_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-drag-guide",
+          "markdownDescription": "Enables the open_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-main-window",
+          "markdownDescription": "Enables the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-pip-window",
+          "markdownDescription": "Enables the show_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the start_app_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-app-drag",
+          "markdownDescription": "Enables the start_app_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-pip-window",
+          "markdownDescription": "Enables the toggle_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the allow_desktop_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-allow-desktop-foreground",
+          "markdownDescription": "Denies the allow_desktop_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_drag_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-drag-guide",
+          "markdownDescription": "Denies the hide_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-pip-window",
+          "markdownDescription": "Denies the hide_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the move_to_applications command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-move-to-applications",
+          "markdownDescription": "Denies the move_to_applications command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_drag_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-drag-guide",
+          "markdownDescription": "Denies the open_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-main-window",
+          "markdownDescription": "Denies the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-pip-window",
+          "markdownDescription": "Denies the show_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_app_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-app-drag",
+          "markdownDescription": "Denies the start_app_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_pip_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-pip-window",
+          "markdownDescription": "Denies the toggle_pip_window command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

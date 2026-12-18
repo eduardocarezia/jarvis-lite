@@ -327,6 +327,7 @@ export class DesktopControlService {
     promptAccessibility?: boolean;
     promptScreenRecording?: boolean;
     openSettings?: "accessibility" | "screen_recording";
+    showDragGuide?: boolean;
     resetKind?: "accessibility" | "screen_recording";
   }): Promise<DesktopPermissionsSnapshot> {
     try {

@@ -13,7 +13,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{LogicalPosition, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(not(target_os = "macos"))]
+use tauri::LogicalPosition;
+use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 const PANEL_PORT_START: u16 = 47830;
@@ -165,8 +167,9 @@ fn compute_desktop_ipc_endpoint(home_dir: &Path) -> String {
     {
         hasher.update(home_dir.to_string_lossy().as_bytes());
         let hash = format!("{:x}", hasher.finalize());
-        let tmp = std::env::temp_dir();
-        tmp.join(format!("jarvis-desk-{}.sock", &hash[..12]))
+        // Keep outside $TMPDIR so Node tools watching $TMPDIR (e.g. Claude Code) never choke on a .sock inode
+        PathBuf::from("/tmp")
+            .join(format!("jarvis-desk-{}.sock", &hash[..12]))
             .to_string_lossy()
             .to_string()
     }
@@ -315,6 +318,7 @@ fn spawn_gateway(
 ) -> Option<Child> {
     let mut cmd = Command::new(&rt.node_bin);
     cmd.arg(&rt.server_mjs)
+        .env("JARVIS_PARENT_PID", std::process::id().to_string())
         .env("JARVIS_PORT", port.to_string())
         .env("JARVIS_LITE_PORT", port.to_string())
         .env("JARVIS_HOME", home_dir)
@@ -354,47 +358,207 @@ fn base_url(app: &tauri::AppHandle) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+struct MacNotchMetrics {
+    has_notch: bool,
+    screen_x: f64,
+    screen_max_y: f64,
+    notch_w: f64,
+    bar_h: f64,
+    center_x: f64,
+}
+
+#[cfg(target_os = "macos")]
+fn detect_mac_notch_metrics() -> Option<MacNotchMetrics> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+
+    let mtm = MainThreadMarker::new()?;
+    let screens = NSScreen::screens(mtm);
+    let mut chosen = NSScreen::mainScreen(mtm);
+    for screen in screens.iter() {
+        if screen.safeAreaInsets().top > 0.0 {
+            chosen = Some(screen);
+            break;
+        }
+    }
+    let screen = chosen?;
+    let frame = screen.frame();
+    let visible = screen.visibleFrame();
+    let insets = screen.safeAreaInsets();
+    let screen_max_y = frame.origin.y + frame.size.height;
+    let visible_max_y = visible.origin.y + visible.size.height;
+    let menu_bar_h = (screen_max_y - visible_max_y).max(insets.top);
+
+    let has_notch = insets.top > 0.0;
+    let mut notch_w = 0.0_f64;
+    let mut center_x = frame.origin.x + frame.size.width / 2.0;
+
+    if has_notch {
+        let left = screen.auxiliaryTopLeftArea();
+        let right = screen.auxiliaryTopRightArea();
+        let left_end = left.origin.x + left.size.width;
+        let right_start = right.origin.x;
+        if right_start > left_end + 40.0 {
+            notch_w = (right_start - left_end).round();
+            center_x = (left_end + right_start) / 2.0;
+        } else {
+            notch_w = 180.0;
+        }
+    }
+
+    let bar_h = if has_notch {
+        menu_bar_h.clamp(28.0, 40.0).round()
+    } else {
+        menu_bar_h.clamp(26.0, 32.0).round()
+    };
+
+    Some(MacNotchMetrics {
+        has_notch,
+        screen_x: frame.origin.x,
+        screen_max_y,
+        notch_w,
+        bar_h,
+        center_x,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn configure_mac_notch_window(win: &tauri::WebviewWindow, m: &MacNotchMetrics, total_w: f64, total_h: f64) {
+    use objc2_app_kit::{NSColor, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let Ok(ns_ptr) = win.ns_window() else { return };
+    if ns_ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let ns_win = &*(ns_ptr as *const NSWindow);
+        // Sit above the macOS menu bar (NSStatusWindowLevel + 3 = 28) so AppKit never clamps below menu bar
+        ns_win.setLevel(NSStatusWindowLevel + 3);
+        ns_win.setOpaque(false);
+        ns_win.setBackgroundColor(Some(&NSColor::clearColor()));
+        ns_win.setHasShadow(false);
+        ns_win.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        let x = (m.center_x - total_w / 2.0).max(m.screen_x).round();
+        let y = (m.screen_max_y - total_h).round();
+        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(total_w, total_h));
+        ns_win.setFrame_display(rect, true);
+        ns_win.orderFrontRegardless();
+    }
+}
+
 fn ensure_notch_window(app: &tauri::AppHandle) {
     if app.get_webview_window("notch").is_some() {
         return;
     }
-    let url = format!("{}/notch.html", base_url(app));
-    let Ok(parsed) = url.parse() else { return };
 
-    let mut x = 520.0_f64;
-    let mut y = 0.0_f64;
-    let width = 270.0_f64;
-    let height = 42.0_f64;
+    #[cfg(target_os = "macos")]
+    {
+        let m = detect_mac_notch_metrics().unwrap_or(MacNotchMetrics {
+            has_notch: false,
+            screen_x: 0.0,
+            screen_max_y: 900.0,
+            notch_w: 0.0,
+            bar_h: 30.0,
+            center_x: 720.0,
+        });
 
-    if let Ok(Some(monitor)) = app.primary_monitor() {
-        let scale = monitor.scale_factor();
-        let sw = monitor.size().width as f64 / scale;
-        let sh = monitor.size().height as f64 / scale;
-        if cfg!(target_os = "macos") {
-            x = ((sw - width) / 2.0).max(0.0);
-            y = 0.0;
+        let (width, height, url) = if m.has_notch {
+            let wing_w = 64.0_f64;
+            let ear_w = 10.0_f64;
+            let total_w = m.notch_w + wing_w * 2.0 + ear_w * 2.0;
+            let total_h = m.bar_h;
+            let u = format!(
+                "{}/notch.html?mode=mac-notch&notchW={}&wingW={}&earW={}&barH={}",
+                base_url(app),
+                m.notch_w as i32,
+                wing_w as i32,
+                ear_w as i32,
+                total_h as i32
+            );
+            (total_w, total_h, u)
         } else {
-            // Windows: compact floating Jarvis Pill at bottom-right above taskbar
+            let total_w = 204.0_f64;
+            let total_h = m.bar_h;
+            let u = format!(
+                "{}/notch.html?mode=mac-island&barH={}",
+                base_url(app),
+                total_h as i32
+            );
+            (total_w, total_h, u)
+        };
+
+        let Ok(parsed) = url.parse() else { return };
+        if let Ok(win) = WebviewWindowBuilder::new(app, "notch", WebviewUrl::External(parsed))
+            .title("Jarvis")
+            .inner_size(width, height)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .shadow(false)
+            .build()
+        {
+            configure_mac_notch_window(&win, &m, width, height);
+            // Re-apply frame once after WebView attaches so macOS never clamps it back below the menu bar
+            let h = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(250));
+                let h2 = h.clone();
+                let _ = h.run_on_main_thread(move || {
+                    if let Some(w) = h2.get_webview_window("notch") {
+                        configure_mac_notch_window(&w, &m, width, height);
+                    }
+                });
+            });
+        }
+        return;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let url = format!("{}/notch.html?mode=win-pill", base_url(app));
+        let Ok(parsed) = url.parse() else { return };
+
+        let mut x = 520.0_f64;
+        let mut y = 600.0_f64;
+        let width = 240.0_f64;
+        let height = 40.0_f64;
+
+        if let Ok(Some(monitor)) = app.primary_monitor() {
+            let scale = monitor.scale_factor();
+            let sw = monitor.size().width as f64 / scale;
+            let sh = monitor.size().height as f64 / scale;
             x = (sw - width - 16.0).max(0.0);
             y = (sh - height - 58.0).max(0.0);
         }
-    }
 
-    if let Ok(win) = WebviewWindowBuilder::new(app, "notch", WebviewUrl::External(parsed))
-        .title("Jarvis")
-        .inner_size(width, height)
-        .position(x, y)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .shadow(false)
-        .build()
-    {
-        let _ = win.set_position(LogicalPosition::new(x, y));
+        if let Ok(win) = WebviewWindowBuilder::new(app, "notch", WebviewUrl::External(parsed))
+            .title("Jarvis")
+            .inner_size(width, height)
+            .position(x, y)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .shadow(false)
+            .build()
+        {
+            let _ = win.set_position(LogicalPosition::new(x, y));
+        }
     }
 }
 
@@ -407,16 +571,27 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     let width = 400.0_f64;
     let height = 340.0_f64;
     let mut x = 500.0_f64;
-    let mut y = 48.0_f64;
+    let mut y = 40.0_f64;
 
-    if let Ok(Some(monitor)) = app.primary_monitor() {
-        let scale = monitor.scale_factor();
-        let sw = monitor.size().width as f64 / scale;
-        let sh = monitor.size().height as f64 / scale;
-        if cfg!(target_os = "macos") {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(m) = detect_mac_notch_metrics() {
+            x = (m.center_x - width / 2.0).max(m.screen_x + 12.0).round();
+            y = (m.bar_h + 6.0).round();
+        } else if let Ok(Some(monitor)) = app.primary_monitor() {
+            let scale = monitor.scale_factor();
+            let sw = monitor.size().width as f64 / scale;
             x = ((sw - width) / 2.0).max(16.0);
-            y = 46.0;
-        } else {
+            y = 38.0;
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(Some(monitor)) = app.primary_monitor() {
+            let scale = monitor.scale_factor();
+            let sw = monitor.size().width as f64 / scale;
+            let sh = monitor.size().height as f64 / scale;
             x = (sw - width - 20.0).max(16.0);
             y = (sh - height - 110.0).max(16.0);
         }
@@ -447,7 +622,7 @@ fn show_main_window(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn show_pip_window(app: tauri::AppHandle) {
+async fn show_pip_window(app: tauri::AppHandle) {
     if let Some(win) = ensure_pip_window(&app) {
         let _ = win.show();
     }
@@ -462,16 +637,20 @@ fn hide_pip_window(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn toggle_pip_window(app: tauri::AppHandle) {
+async fn toggle_pip_window(app: tauri::AppHandle) {
+    toggle_pip_window_sync(&app);
+}
+
+fn toggle_pip_window_sync(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("pip") {
         let _ = win.close();
-    } else if let Some(win) = ensure_pip_window(&app) {
+    } else if let Some(win) = ensure_pip_window(app) {
         let _ = win.show();
     }
 }
 
 #[tauri::command]
-fn open_drag_guide(app: tauri::AppHandle, kind: Option<String>) {
+async fn open_drag_guide(app: tauri::AppHandle, kind: Option<String>) {
     let k = kind.unwrap_or_else(|| "accessibility".to_string());
     if let Some(existing) = app.get_webview_window("drag-guide") {
         let _ = existing.close();
@@ -479,26 +658,52 @@ fn open_drag_guide(app: tauri::AppHandle, kind: Option<String>) {
     let url = format!("{}/drag-guide.html?kind={}", base_url(&app), k);
     let Ok(parsed) = url.parse() else { return };
 
-    let mut x = 60.0_f64;
-    let mut y = 120.0_f64;
+    let width = 440.0_f64;
+    let height = 164.0_f64;
+    let mut x = 220.0_f64;
+    let mut y = 660.0_f64;
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let sw = monitor.size().width as f64 / scale;
-        x = (sw - 370.0).max(24.0);
-        y = 110.0;
+        let sh = monitor.size().height as f64 / scale;
+        // Position cleanly at the bottom right underneath System Settings so the user drags UP into the list
+        x = ((sw - width) / 2.0).max(24.0);
+        y = (sh - height - 44.0).max(120.0);
     }
 
     if let Ok(win) = WebviewWindowBuilder::new(&app, "drag-guide", WebviewUrl::External(parsed))
         .title("Arraste o Jarvis para as Permissões")
-        .inner_size(340.0, 310.0)
+        .inner_size(width, height)
         .position(x, y)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
         .resizable(false)
+        .focused(false)
         .build()
     {
+        #[cfg(target_os = "macos")]
+        {
+            let win_mac = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+                if let Ok(ns_ptr) = win_mac.ns_window() {
+                    if !ns_ptr.is_null() {
+                        unsafe {
+                            let ns_win = &*(ns_ptr as *const NSWindow);
+                            ns_win.setLevel(NSStatusWindowLevel + 1);
+                            ns_win.setCollectionBehavior(
+                                NSWindowCollectionBehavior::CanJoinAllSpaces
+                                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                            );
+                            ns_win.orderFrontRegardless();
+                        }
+                    }
+                }
+            });
+        }
         let _ = win.show();
     }
 }
@@ -529,8 +734,14 @@ fn start_app_drag(app: tauri::AppHandle) -> Result<bool, String> {
         .path()
         .resource_dir()
         .ok()
-        .map(|d| d.join("runtime/panel/assets/alien-logo.png"))
+        .map(|d| d.join("runtime/panel/assets/drag-icon-64.png"))
         .filter(|p| p.exists())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.join("runtime/panel/assets/drag-icon-64.png")))
+                .filter(|p| p.exists())
+        })
         .unwrap_or_else(|| target.clone());
 
     let window = app
@@ -707,18 +918,25 @@ fn main() {
                 trigger_panic_http(port, panic_token.clone());
             });
 
-            // Spawn Notch (macOS) / Jarvis Pill (Windows) after gateway is ready (~1.5s)
-            let notch_handle = handle.clone();
+            // Once gateway is listening, immediately navigate main window (avoids any splash WebView CORS delay)
+            // and spawn the native macOS Notch / Windows Jarvis Pill
+            let ready_handle = handle.clone();
             std::thread::spawn(move || {
-                for _ in 0..30 {
+                for _ in 0..48 {
                     if TcpStream::connect_timeout(
                         &format!("127.0.0.1:{port}").parse().unwrap(),
                         Duration::from_millis(150),
                     )
                     .is_ok()
                     {
-                        let h = notch_handle.clone();
-                        let _ = notch_handle.run_on_main_thread(move || {
+                        let h = ready_handle.clone();
+                        let panel_url = format!("http://127.0.0.1:{port}/");
+                        let _ = ready_handle.run_on_main_thread(move || {
+                            if let Some(main_win) = h.get_webview_window("main") {
+                                if let Ok(parsed) = panel_url.parse() {
+                                    let _ = main_win.navigate(parsed);
+                                }
+                            }
                             ensure_notch_window(&h);
                         });
                         break;
@@ -738,7 +956,7 @@ fn main() {
                 .menu(&menu)
                 .tooltip("Jarvis — Clique para abrir Mini-TV PiP")
                 .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "pip" => toggle_pip_window(app.clone()),
+                    "pip" => toggle_pip_window_sync(app),
                     "open" => show_main_window(app.clone()),
                     "panic" => {
                         let st = app.state::<ProcessGuard>();
@@ -759,7 +977,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        toggle_pip_window(tray.app_handle().clone());
+                        toggle_pip_window_sync(tray.app_handle());
                     }
                 });
 

@@ -169,16 +169,10 @@ export class SecurityService {
     return null;
   }
 
-  isAllowedOrigin(origin: string | undefined, port: number): boolean {
-    if (!origin) return true; // Non-browser native clients (curl, MCP stdio/HTTP, Tauri IPC)
+  isTrustedShellOrigin(origin: string | undefined): boolean {
+    if (!origin) return false;
     const o = origin.trim().toLowerCase();
-    if (
-      o === `http://127.0.0.1:${port}` ||
-      o === `http://localhost:${port}` ||
-      o === "tauri://localhost" ||
-      o === "http://tauri.localhost" ||
-      o === "https://tauri.localhost"
-    ) {
+    if (o === "tauri://localhost" || o === "http://tauri.localhost" || o === "https://tauri.localhost") {
       return true;
     }
     if (o.startsWith("chrome-extension://") && o.length > "chrome-extension://".length + 8) {
@@ -187,15 +181,26 @@ export class SecurityService {
     return false;
   }
 
+  isAllowedOrigin(origin: string | undefined, port: number): boolean {
+    if (!origin) return true; // Non-browser native clients (curl, MCP stdio/HTTP, Tauri IPC)
+    const o = origin.trim().toLowerCase();
+    if (o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}`) {
+      return true;
+    }
+    return this.isTrustedShellOrigin(o);
+  }
+
   /**
    * Anti-CSWSH & Anti-CSRF gate (GAP-01).
    * Rejects cross-site browser requests, non-loopback hosts, and text/plain CSRF payloads.
+   * Explicitly trusted local shell/extension origins (Tauri WebView & Chrome Extension) naturally
+   * emit Sec-Fetch-Site: cross-site when targeting 127.0.0.1 and remain guarded by Origin + gateway.token.
    */
   validateHttpRequest(
     req: IncomingMessage,
     url: URL,
     port: number,
-    options: { requireToken: boolean; requireJsonContentType?: boolean },
+    options: { requireToken: boolean; requireJsonContentType?: boolean; allowTopLevelNavigate?: boolean },
   ): { ok: boolean; status: number; reason?: string } {
     const hostHeader = req.headers.host;
     if (hostHeader) {
@@ -206,14 +211,14 @@ export class SecurityService {
       }
     }
 
-    const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-    if (fetchSite === "cross-site") {
-      return { ok: false, status: 403, reason: "Requisição cross-site bloqueada pelo escudo anti-CSRF do Jarvis." };
-    }
-
     const origin = req.headers.origin;
+    const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
     if (origin && !this.isAllowedOrigin(origin, port)) {
       return { ok: false, status: 403, reason: `Origem não autorizada: ${origin}` };
+    }
+    const isSafeStaticGet = Boolean(options.allowTopLevelNavigate) && req.method === "GET" && !origin;
+    if (fetchSite === "cross-site" && !this.isTrustedShellOrigin(origin) && !isSafeStaticGet) {
+      return { ok: false, status: 403, reason: "Requisição cross-site bloqueada pelo escudo anti-CSRF do Jarvis." };
     }
 
     if (options.requireJsonContentType && (req.method === "POST" || req.method === "PUT" || req.method === "PATCH")) {
@@ -249,11 +254,11 @@ export class SecurityService {
   ): { ok: boolean; reason?: string } {
     const origin = req.headers.origin;
     const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-    if (fetchSite === "cross-site") {
-      return { ok: false, reason: "Upgrade WebSocket cross-site bloqueado (anti-CSWSH)." };
-    }
     if (origin && !this.isAllowedOrigin(origin, port)) {
       return { ok: false, reason: `Origem WebSocket não autorizada: ${origin}` };
+    }
+    if (fetchSite === "cross-site" && !this.isTrustedShellOrigin(origin)) {
+      return { ok: false, reason: "Upgrade WebSocket cross-site bloqueado (anti-CSWSH)." };
     }
     const token = this.extractTokenFromRequest(req, url);
     if (!this.tokensMatch(token)) {

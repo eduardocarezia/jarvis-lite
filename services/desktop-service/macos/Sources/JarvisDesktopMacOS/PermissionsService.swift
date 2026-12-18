@@ -90,7 +90,7 @@ public enum PermissionsService {
         return NSWorkspace.shared.open(url)
     }
 
-    public static func resetTcc(kind: String, bundleId: String = "com.automatizaai.jarvislite") -> Bool {
+    public static func resetTcc(kind: String, bundleId: String = "com.automatizaai.jarvis") -> Bool {
         let service: String
         switch kind.lowercased() {
         case "accessibility":

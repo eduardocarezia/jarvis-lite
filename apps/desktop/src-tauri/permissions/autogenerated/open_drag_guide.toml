@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-drag-guide"
+description = "Enables the open_drag_guide command without any pre-configured scope."
+commands.allow = ["open_drag_guide"]
+
+[[permission]]
+identifier = "deny-open-drag-guide"
+description = "Denies the open_drag_guide command without any pre-configured scope."
+commands.deny = ["open_drag_guide"]

@@ -6,12 +6,15 @@
   <title>Jarvis Notch</title>
   <style>
     :root {
-      --bg: #070B0E;
+      --bg: #000000;
       --emerald: #4ADE80;
       --mint: #5EEAD4;
       --amber: #FBBF24;
-      --danger: #F87171;
       --text: #F0F6FA;
+      --ear-w: 10px;
+      --wing-w: 64px;
+      --notch-w: 166px;
+      --bar-h: 30px;
     }
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
@@ -23,105 +26,223 @@
       overflow: hidden;
       font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    .shell {
+
+    /* Native macOS Hardware Notch Shell (flush at y=0 with concave top ears) */
+    .mac-wrap {
       width: 100%;
-      height: 100%;
+      height: var(--bar-h);
       display: flex;
       align-items: flex-start;
       justify-content: center;
-      padding-top: 2px;
+      cursor: pointer;
     }
-    .notch {
+    .ear {
+      width: var(--ear-w);
+      height: var(--ear-w);
+      flex-shrink: 0;
+      display: block;
+    }
+    .mac-body {
+      height: var(--bar-h);
+      background: var(--bg);
+      border-radius: 0 0 11px 11px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      height: 32px;
-      padding: 0 14px;
-      border-radius: 0 0 16px 16px;
-      background: rgba(7, 11, 14, 0.96);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-top: none;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
       color: var(--text);
-      cursor: pointer;
-      transition: border-color 0.2s ease, transform 0.18s ease, padding 0.18s ease;
+      position: relative;
+      transition: box-shadow 0.18s ease, background 0.18s ease;
     }
-    .notch.pill-mode {
-      border-radius: 999px;
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
-      margin-top: 4px;
+    .mac-wrap:hover .mac-body {
+      box-shadow: inset 0 -1.5px 0 rgba(74, 222, 128, 0.7);
     }
-    .notch:hover {
-      border-color: rgba(74, 222, 128, 0.55);
+    .mac-wrap.active .mac-body {
+      box-shadow: inset 0 -1.5px 0 rgba(74, 222, 128, 0.9);
     }
-    .notch.active {
-      border-color: rgba(74, 222, 128, 0.65);
+    .mac-wrap.approval .mac-body {
+      background: #141106;
+      box-shadow: inset 0 -2px 0 rgba(251, 191, 36, 0.95);
     }
-    .notch.approval {
-      border-color: rgba(251, 191, 36, 0.8);
-      background: rgba(18, 16, 8, 0.97);
+
+    /* Hardware notch mode: left wing | camera gap | right wing */
+    .wing {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow: hidden;
+      white-space: nowrap;
     }
-    .led {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #64748B;
+    .wing-left {
+      width: var(--wing-w);
+      justify-content: flex-end;
+      padding: 0 8px 0 10px;
+    }
+    .camera-gap {
+      width: var(--notch-w);
+      height: 100%;
       flex-shrink: 0;
+      pointer-events: none;
     }
-    .notch.active .led {
+    .wing-right {
+      width: var(--wing-w);
+      justify-content: flex-start;
+      padding: 0 10px 0 8px;
+    }
+
+    /* External monitor macOS Island mode (no hardware camera gap) */
+    .mac-wrap.island-mode .camera-gap {
+      display: none;
+    }
+    .mac-wrap.island-mode .wing-left {
+      width: auto;
+      padding: 0 6px 0 12px;
+    }
+    .mac-wrap.island-mode .wing-right {
+      width: auto;
+      padding: 0 12px 0 2px;
+    }
+
+    /* Windows floating Pill mode */
+    .mac-wrap.win-pill {
+      height: 100%;
+      align-items: center;
+    }
+    .mac-wrap.win-pill .ear,
+    .mac-wrap.win-pill .camera-gap {
+      display: none;
+    }
+    .mac-wrap.win-pill .mac-body {
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(7, 11, 14, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      padding: 0 4px;
+    }
+    .mac-wrap.win-pill .wing-left {
+      width: auto;
+      padding: 0 6px 0 10px;
+    }
+    .mac-wrap.win-pill .wing-right {
+      width: auto;
+      padding: 0 10px 0 2px;
+    }
+
+    .led {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #475569;
+      flex-shrink: 0;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .mac-wrap.active .led {
       background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
       animation: pulse 1.6s ease-in-out infinite;
     }
-    .notch.approval .led {
+    .mac-wrap.approval .led {
       background: var(--amber);
-      box-shadow: 0 0 10px var(--amber);
-      animation: pulse 0.9s ease-in-out infinite;
+      box-shadow: 0 0 9px var(--amber);
+      animation: pulse 0.85s ease-in-out infinite;
     }
     @keyframes pulse {
       0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.25); opacity: 0.7; }
+      50% { transform: scale(1.25); opacity: 0.65; }
     }
     .logo {
-      width: 15px;
-      height: 15px;
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
       object-fit: contain;
-      filter: drop-shadow(0 0 6px rgba(74, 222, 128, 0.45));
+      flex-shrink: 0;
     }
-    .label {
-      font-size: 11.5px;
+    .brand {
+      font-size: 11px;
       font-weight: 600;
       letter-spacing: -0.01em;
-      max-width: 190px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      color: var(--text);
     }
-    .tag {
+    .status-tag {
       font-family: "Geist Mono", ui-monospace, monospace;
       font-size: 10px;
+      font-weight: 600;
       color: var(--mint);
-      opacity: 0.9;
+      letter-spacing: 0.01em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mac-wrap.active .status-tag {
+      color: var(--emerald);
+    }
+    .mac-wrap.approval .status-tag {
+      color: var(--amber);
     }
   </style>
 </head>
 <body>
-  <div class="shell">
-    <div id="notch" class="notch" title="Clique para abrir a Mini-TV PiP do Jarvis">
-      <span class="led"></span>
-      <img class="logo" src="/assets/alien-logo.png" alt="Jarvis" />
-      <span id="label" class="label">Jarvis</span>
-      <span id="tag" class="tag">PiP</span>
+  <div id="wrap" class="mac-wrap" title="Clique para abrir a Mini-TV PiP · Botão direito abre o Painel">
+    <svg class="ear" viewBox="0 0 10 10" aria-hidden="true">
+      <path d="M10 0H0C5.52 0 10 4.48 10 10V0Z" fill="#000000" />
+    </svg>
+
+    <div class="mac-body">
+      <div class="wing wing-left">
+        <span class="led"></span>
+        <img class="logo" src="/assets/app-icon.png" alt="Jarvis" />
+        <span id="brand" class="brand"></span>
+      </div>
+      <div class="camera-gap" aria-hidden="true"></div>
+      <div class="wing wing-right">
+        <span id="tag" class="status-tag">Jarvis</span>
+      </div>
     </div>
+
+    <svg class="ear" viewBox="0 0 10 10" aria-hidden="true">
+      <path d="M0 0H10C4.48 0 0 4.48 0 10V0Z" fill="#000000" />
+    </svg>
   </div>
+
   <script>
-    const notchEl = document.getElementById("notch");
-    const labelEl = document.getElementById("label");
+    const params = new URLSearchParams(location.search);
+    const mode = params.get("mode") || (navigator.userAgent.includes("Windows") ? "win-pill" : "mac-island");
+    const root = document.documentElement;
+    const wrapEl = document.getElementById("wrap");
+    const brandEl = document.getElementById("brand");
     const tagEl = document.getElementById("tag");
 
-    if (navigator.userAgent.includes("Windows")) {
-      notchEl.classList.add("pill-mode");
+    if (mode === "mac-notch") {
+      const notchW = Number(params.get("notchW") || "166");
+      const wingW = Number(params.get("wingW") || "64");
+      const earW = Number(params.get("earW") || "10");
+      const barH = Number(params.get("barH") || "30");
+      root.style.setProperty("--notch-w", `${notchW}px`);
+      root.style.setProperty("--wing-w", `${wingW}px`);
+      root.style.setProperty("--ear-w", `${earW}px`);
+      root.style.setProperty("--bar-h", `${barH}px`);
+      brandEl.textContent = "";
+      tagEl.textContent = "Jarvis";
+    } else if (mode === "mac-island") {
+      const barH = Number(params.get("barH") || "30");
+      root.style.setProperty("--bar-h", `${barH}px`);
+      wrapEl.classList.add("island-mode");
+      brandEl.textContent = "Jarvis";
+      tagEl.textContent = "PiP";
+    } else {
+      wrapEl.classList.add("win-pill");
+      brandEl.textContent = "Jarvis";
+      tagEl.textContent = "PiP";
     }
+
+    let idleTag = mode === "mac-notch" ? "Jarvis" : "PiP";
+    let currentState = "idle";
+
+    wrapEl.addEventListener("mouseenter", () => {
+      if (currentState === "idle") tagEl.textContent = "PiP";
+    });
+    wrapEl.addEventListener("mouseleave", () => {
+      if (currentState === "idle") tagEl.textContent = idleTag;
+    });
 
     function invokeTauri(cmd, args = {}) {
       const inv = window.__TAURI__?.core?.invoke;
@@ -129,11 +250,11 @@
       return Promise.resolve();
     }
 
-    notchEl.addEventListener("click", () => {
+    wrapEl.addEventListener("click", () => {
       invokeTauri("toggle_pip_window");
     });
 
-    notchEl.addEventListener("contextmenu", (e) => {
+    wrapEl.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       invokeTauri("show_main_window");
     });
@@ -146,21 +267,25 @@
           const msg = JSON.parse(String(ev.data));
           if (msg.type === "pip_status") {
             const hasApproval = Boolean(msg.pendingApproval);
-            notchEl.classList.toggle("active", Boolean(msg.active) && !hasApproval);
-            notchEl.classList.toggle("approval", hasApproval);
+            wrapEl.classList.toggle("active", Boolean(msg.active) && !hasApproval);
+            wrapEl.classList.toggle("approval", hasApproval);
             if (hasApproval) {
-              labelEl.textContent = `Aprovar: ${msg.pendingApproval.appName}`;
-              tagEl.textContent = "1 clique";
+              currentState = "approval";
+              tagEl.textContent = "Aprovar";
+              wrapEl.title = `Aprovar clique em ${msg.pendingApproval.appName} (1 clique)`;
               invokeTauri("show_pip_window");
             } else if (msg.active) {
-              labelEl.textContent = msg.stepLabel || `Jarvis · ${msg.appName || "Ativo"}`;
+              currentState = "active";
               tagEl.textContent = "AO VIVO";
+              wrapEl.title = msg.stepLabel || `Jarvis ativo em ${msg.appName || "PC"}`;
             } else if (msg.paused) {
-              labelEl.textContent = "Jarvis pausado";
-              tagEl.textContent = "II";
+              currentState = "paused";
+              tagEl.textContent = "Pausa";
+              wrapEl.title = "Jarvis pausado — clique para abrir Mini-TV PiP";
             } else {
-              labelEl.textContent = "Jarvis";
-              tagEl.textContent = "PiP";
+              currentState = "idle";
+              tagEl.textContent = idleTag;
+              wrapEl.title = "Clique para abrir a Mini-TV PiP · Botão direito abre o Painel";
             }
           }
         } catch {}

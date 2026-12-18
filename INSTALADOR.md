@@ -1,14 +1,36 @@
-# INSTALADOR — Jarvis Lite (Zero-Terminal para IA)
+# INSTALADOR — Jarvis (1-Linha & Zero-Terminal para IA)
 
-Se o usuário pediu para instalar o **Jarvis Lite** a partir deste pacote `.zip`, execute os passos abaixo em segundo plano sem pedir para o usuário digitar comandos no terminal:
+## Opção 1 — Instalador oficial 1-linha (recomendado · zero Gatekeeper / SmartScreen)
 
-1. **Verifique o diretório extraído:** confirme que `server.mjs`, `bin/jarvis-lite-whatsapp` (ou `.exe`), `panel/index.html` e `chrome-extension/manifest.json` estão na mesma pasta.
-2. **Copie os arquivos para `~/.jarvis-lite/runtime/`** para que o Jarvis Lite continue funcionando mesmo se o usuário apagar a pasta temporária do `.zip`.
-3. **Inicie o Jarvis Lite em segundo plano** apontando as variáveis:
-   - `JARVIS_LITE_WHATSAPP_BIN=~/.jarvis-lite/runtime/bin/jarvis-lite-whatsapp`
-   - `JARVIS_LITE_PANEL_DIR=~/.jarvis-lite/runtime/panel`
+Baixa automaticamente a versão mais recente (`latest`) direto do GitHub Releases, sem quarentena de navegador:
+
+- **macOS (Apple Silicon):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.sh | bash
+  ```
+- **Windows 10/11 (PowerShell — instalador `.exe`):**
+  ```powershell
+  irm https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.ps1 | iex
+  ```
+- **Windows 10/11 (PowerShell — portátil `.zip` sem instalador):**
+  ```powershell
+  $env:JARVIS_PORTABLE="1"; irm https://raw.githubusercontent.com/eduardocarezia/jarvis-lite/main/install.ps1 | iex
+  ```
+
+---
+
+## Opção 2 — Kit `.zip` Zero-Terminal (instalação assistida pela IA)
+
+Se o usuário pediu para instalar o **Jarvis** a partir deste pacote `.zip`, execute os passos abaixo em segundo plano sem pedir para o usuário digitar comandos no terminal:
+
+1. **Verifique o diretório extraído:** confirme que `server.mjs`, `bin/jarvis-lite-whatsapp` (ou `.exe`), `bin/jarvis-desktop-macos` (ou `jarvis-desktop-windows.exe`), `panel/index.html` e `chrome-extension/manifest.json` estão na mesma pasta.
+2. **Copie os arquivos para `~/.jarvis-lite/runtime/`** para que o Jarvis continue funcionando mesmo se o usuário apagar a pasta temporária do `.zip`.
+3. **Inicie o Jarvis em segundo plano** apontando as variáveis:
+   - `JARVIS_LITE_WHATSAPP_BIN=~/.jarvis-lite/runtime/bin/jarvis-lite-whatsapp` *(no Windows: `.exe`)*
+   - `JARVIS_DESKTOP_BIN=~/.jarvis-lite/runtime/bin/jarvis-desktop-macos` *(no Windows: `jarvis-desktop-windows.exe`)*
+   - `JARVIS_PANEL_DIR=~/.jarvis-lite/runtime/panel`
    - `JARVIS_LITE_EXT_DIR=~/.jarvis-lite/runtime/chrome-extension`
    - Comando: `node ~/.jarvis-lite/runtime/server.mjs --open`
 4. **Valide** `GET http://127.0.0.1:47830/health` retornando `"ok": true`.
-5. **Conecte o MCP** no cliente atual do usuário apontando para `http://127.0.0.1:47830/mcp` (HTTP) ou `~/.jarvis-lite/bin/jarvis-lite-whatsapp mcp-stdio --url http://127.0.0.1:47830/mcp` (`stdio`).
-6. **Avise o usuário** que o painel já abriu em `http://127.0.0.1:47830` para escanear o QR Code do WhatsApp e carregar a extensão no Chrome.
+5. **Conecte o MCP** no cliente atual do usuário apontando para `http://127.0.0.1:47830/mcp` (HTTP) ou `~/.jarvis-lite/runtime/bin/jarvis-lite-whatsapp mcp-stdio --url http://127.0.0.1:47830/mcp` (`stdio`).
+6. **Avise o usuário** que o painel já abriu em `http://127.0.0.1:47830` para liberar as permissões, ativar o Chrome em 1 clique e conectar o WhatsApp via QR Code.

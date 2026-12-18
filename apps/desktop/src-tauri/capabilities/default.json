@@ -4,7 +4,7 @@
   "description": "Default capability for Jarvis desktop windows (main, notch, pip, drag-guide)",
   "windows": ["main", "notch", "pip", "drag-guide"],
   "remote": {
-    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
   },
   "permissions": [
     "core:default",
@@ -13,6 +13,15 @@
     "core:window:allow-hide",
     "core:window:allow-set-focus",
     "drag:default",
-    "global-shortcut:default"
+    "global-shortcut:default",
+    "allow-show-main-window",
+    "allow-show-pip-window",
+    "allow-hide-pip-window",
+    "allow-toggle-pip-window",
+    "allow-open-drag-guide",
+    "allow-hide-drag-guide",
+    "allow-start-app-drag",
+    "allow-move-to-applications",
+    "allow-allow-desktop-foreground"
   ]
 }

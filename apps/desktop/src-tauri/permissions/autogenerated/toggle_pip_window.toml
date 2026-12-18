@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-pip-window"
+description = "Enables the toggle_pip_window command without any pre-configured scope."
+commands.allow = ["toggle_pip_window"]
+
+[[permission]]
+identifier = "deny-toggle-pip-window"
+description = "Denies the toggle_pip_window command without any pre-configured scope."
+commands.deny = ["toggle_pip_window"]

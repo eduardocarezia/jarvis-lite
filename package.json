@@ -1,6 +1,6 @@
 {
   "name": "jarvis-lite",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Jarvis — Controle de PC em segundo plano, Google Chrome (com Sidebar para seu Harness) e WhatsApp local via MCP (MIT)",
   "license": "MIT",
