@@ -80,7 +80,8 @@ export function detectAntigravityEnvironment(opts: AntigravityDetectOptions = {}
     cliCandidates.push(env.JARVIS_ANTIGRAVITY_CLI_BIN.trim());
   }
   const sep = platform === "win32" ? ";" : ":";
-  const pathDirs = (env.PATH || "").split(sep).filter(Boolean);
+  const rawPath = Object.entries(env).find(([k]) => k.toLowerCase() === "path")?.[1] || "";
+  const pathDirs = rawPath.split(sep).filter(Boolean);
   const exts = platform === "win32" ? [".exe", ".cmd", ".bat", ".ps1", ""] : [""];
   for (const dir of pathDirs) {
     for (const ext of exts) {
@@ -1251,11 +1252,28 @@ export class HarnessBridgeService {
     if (process.platform === "darwin" && !input.extraEnv?.PATH) {
       const macHome = env.HOME || process.env.HOME || "";
       env.PATH = `/opt/homebrew/bin:/usr/local/bin:${macHome}/.local/bin:${env.PATH || ""}`;
-    } else if (process.platform === "win32" && !input.extraEnv?.PATH) {
-      const localAppData = env.LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-      const agyWinBin = path.join(localAppData, "agy", "bin");
-      const userLocalBin = path.join(os.homedir(), ".local", "bin");
-      env.PATH = `${agyWinBin};${userLocalBin};${env.PATH || ""}`;
+    } else if (process.platform === "win32") {
+      // On Windows, spreading `{ ...process.env }` produces a plain case-sensitive object where
+      // the system PATH key is typically `Path`, NOT `PATH`. Mutating `env.PATH` directly without
+      // unifying case creates duplicate `Path`+`PATH` entries and wipes System32/PowerShell from PATH.
+      const extraPathEntry = Object.entries(input.extraEnv ?? {}).find(([k]) => k.toLowerCase() === "path");
+      const pathKeys = Object.keys(env).filter((k) => k.toLowerCase() === "path");
+      const existingPath =
+        extraPathEntry?.[1] ??
+        pathKeys.map((k) => env[k]).find((v): v is string => Boolean(v)) ??
+        process.env.PATH ??
+        "";
+      for (const k of pathKeys) {
+        delete env[k];
+      }
+      if (extraPathEntry) {
+        env.Path = existingPath;
+      } else {
+        const localAppData = env.LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+        const agyWinBin = path.join(localAppData, "agy", "bin");
+        const userLocalBin = path.join(os.homedir(), ".local", "bin");
+        env.Path = `${agyWinBin};${userLocalBin};${existingPath}`;
+      }
     }
 
     const child =

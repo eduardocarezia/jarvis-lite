@@ -281,7 +281,7 @@ test("Jarvis v1.1 enforces P0 security (CSWSH/CSRF/Denylist/Upload Sandbox), exp
       await new Promise((r) => setTimeout(r, 100));
       finished = harness.listRuns().find((r) => r.runId === run.runId);
     }
-    assert.equal(finished?.status, "done");
+    assert.equal(finished?.status, "done", `echo-test failed: ${finished?.error || finished?.output || ""}`);
     assert.match(finished?.output ?? "", /HARNESS_OK:Analise esta pagina/);
 
     // 6b. 1-click Chrome Auto-Install endpoint via Harness bridge (with live MCP config file injection)
@@ -299,7 +299,7 @@ test("Jarvis v1.1 enforces P0 security (CSWSH/CSRF/Denylist/Upload Sandbox), exp
       await new Promise((r) => setTimeout(r, 100));
       autoRun = harness.listRuns().find((r) => r.runId === autoData.run.runId);
     }
-    assert.equal(autoRun?.status, "done");
+    assert.equal(autoRun?.status, "done", `auto-install failed: ${autoRun?.error || autoRun?.output || ""}`);
     assert.match(autoRun?.output ?? "", /setup_chrome_extension_guide/);
 
     // 6c. Harness error diagnosis (billing/auth/connection) returns clear PT-BR feedback + failover eligibility
