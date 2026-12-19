@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
-const version = pkg.version || "1.1.2";
+const version = pkg.version || "1.2.0";
 const releaseDir = path.join(rootDir, "dist-release");
 fs.mkdirSync(releaseDir, { recursive: true });
 

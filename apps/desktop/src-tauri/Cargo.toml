@@ -1,6 +1,6 @@
 [package]
 name = "jarvis"
-version = "1.1.2"
+version = "1.2.0"
 description = "Jarvis — Controle de PC em segundo plano, Chrome e WhatsApp via MCP local (MIT)"
 authors = ["Eduardo Carezia / Automatiza AI"]
 license = "MIT"
@@ -19,6 +19,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 rand = "0.8"
+# Native glass: NSVisualEffectView (macOS) + Mica/Acrylic (Windows). 0.8 is the same line Tauri 2.13 already links (shared objc2 0.6 / objc2-app-kit 0.3 tree).
+window-vibrancy = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -26,11 +28,24 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSGeometry"] }
-objc2-app-kit = { version = "0.3", features = ["NSColor", "NSScreen", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSAppearance",
+  "NSButton",
+  "NSColor",
+  "NSControl",
+  "NSResponder",
+  "NSScreen",
+  "NSView",
+  "NSVisualEffectView",
+  "NSWindow",
+  "objc2-quartz-core",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
   "Win32_Security",
   "Win32_System_JobObjects",
   "Win32_System_Threading",

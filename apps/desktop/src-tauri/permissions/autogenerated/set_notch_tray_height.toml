@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-notch-tray-height"
+description = "Enables the set_notch_tray_height command without any pre-configured scope."
+commands.allow = ["set_notch_tray_height"]
+
+[[permission]]
+identifier = "deny-set-notch-tray-height"
+description = "Denies the set_notch_tray_height command without any pre-configured scope."
+commands.deny = ["set_notch_tray_height"]

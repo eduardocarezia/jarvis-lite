@@ -13,13 +13,22 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-#[cfg(not(target_os = "macos"))]
-use tauri::LogicalPosition;
+#[allow(unused_imports)]
+use tauri::{LogicalPosition, LogicalSize};
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 const PANEL_PORT_START: u16 = 47830;
 const PANEL_PORT_END: u16 = 47839;
+
+/// Main window modes: (width, height, min_width, min_height) in logical points.
+const MAIN_MODE_SETUP: (f64, f64, f64, f64) = (720.0, 660.0, 640.0, 540.0);
+const MAIN_MODE_COMPACT: (f64, f64, f64, f64) = (400.0, 580.0, 360.0, 440.0);
+/// Single squircle radius shared by the PiP + drag-guide glass panels (must match the CSS radius).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const GLASS_RADIUS: f64 = 20.0;
+const PIP_SIZE: (f64, f64) = (416.0, 316.0);
+const PIP_MIN_SIZE: (f64, f64) = (320.0, 224.0);
 
 struct ProcessGuard {
     gateway: Mutex<Option<Child>>,
@@ -27,6 +36,10 @@ struct ProcessGuard {
     desktop_helper_pid: Mutex<Option<u32>>,
     active_port: Mutex<u16>,
     gateway_token: Mutex<String>,
+    /// Last theme chosen by the panel ("dark" | "light" | "system"); lazily created windows (PiP) are born with it.
+    window_theme: Mutex<String>,
+    /// Collapsed notch frame + current activity-tray extra height.
+    notch_geometry: Mutex<Option<NotchGeometry>>,
     #[cfg(target_os = "windows")]
     job_handle: Mutex<Option<usize>>,
 }
@@ -358,11 +371,372 @@ fn base_url(app: &tauri::AppHandle) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+fn current_theme(app: &tauri::AppHandle) -> String {
+    app.state::<ProcessGuard>()
+        .window_theme
+        .lock()
+        .map(|t| t.clone())
+        .unwrap_or_else(|_| "dark".to_string())
+}
+
+#[allow(dead_code)]
+fn tauri_theme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    }
+}
+
+// ───────────────────────────── macOS native glass ─────────────────────────────
+
+/// window-vibrancy tags its injected NSVisualEffectView / NSGlassEffectView with these NSView tags.
+#[cfg(target_os = "macos")]
+const VIBRANCY_VIEW_TAGS: [isize; 2] = [91_376_254, 96_945_937];
+
+#[cfg(target_os = "macos")]
+fn ns_window_from_ptr<'a>(ptr: *mut std::ffi::c_void) -> Option<&'a objc2_app_kit::NSWindow> {
+    if ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { &*(ptr as *const objc2_app_kit::NSWindow) })
+}
+
+/// Must be called on the AppKit main thread.
+#[cfg(target_os = "macos")]
+fn with_ns_window<R>(win: &tauri::WebviewWindow, f: impl FnOnce(&objc2_app_kit::NSWindow) -> R) -> Option<R> {
+    let ptr = win.ns_window().ok()?;
+    ns_window_from_ptr(ptr).map(f)
+}
+
+/// Clip a view to an Apple continuous-curve squircle.
+#[cfg(target_os = "macos")]
+#[allow(unused_unsafe)]
+fn round_view_layer(view: &objc2_app_kit::NSView, radius: f64) {
+    view.setWantsLayer(true);
+    if let Some(layer) = view.layer() {
+        unsafe {
+            layer.setCornerRadius(radius);
+            layer.setCornerCurve(objc2_quartz_core::kCACornerCurveContinuous);
+            layer.setMasksToBounds(true);
+        }
+    }
+}
+
+/// Root fix for the "square border + rounded border overlapping" defect: a transparent borderless
+/// NSWindow gets its shadow from the window rectangle unless the content itself is masked. We mask
+/// contentView (+ the vibrancy view) to ONE squircle and only then let AppKit recompute the shadow
+/// from that alpha shape, so there is no rectangle left anywhere behind the glass.
+#[cfg(target_os = "macos")]
+fn apply_mac_glass_shape(ns_win: &objc2_app_kit::NSWindow, radius: f64) {
+    use objc2_app_kit::NSColor;
+    ns_win.setOpaque(false);
+    ns_win.setBackgroundColor(Some(&NSColor::clearColor()));
+    if let Some(content) = ns_win.contentView() {
+        round_view_layer(&content, radius);
+        for tag in VIBRANCY_VIEW_TAGS {
+            if let Some(effect) = content.viewWithTag(tag) {
+                round_view_layer(&effect, radius);
+            }
+        }
+    }
+    ns_win.setHasShadow(true);
+    ns_win.invalidateShadow();
+}
+
+/// Frosted HUD material (adapts to Aqua / DarkAqua), always active so it never turns flat gray
+/// when the window loses focus. Clears first because window-vibrancy inserts a subview per call.
+#[cfg(target_os = "macos")]
+fn apply_mac_vibrancy(win: &tauri::WebviewWindow, radius: Option<f64>) -> bool {
+    use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
+    let _ = window_vibrancy::clear_vibrancy(win);
+    window_vibrancy::apply_vibrancy(
+        win,
+        NSVisualEffectMaterial::HudWindow,
+        Some(NSVisualEffectState::Active),
+        radius,
+    )
+    .is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn apply_mac_appearance(win: &tauri::WebviewWindow, theme: &str) {
+    use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua};
+    with_ns_window(win, |ns_win| {
+        let appearance = unsafe {
+            match theme {
+                "dark" => NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua),
+                "light" => NSAppearance::appearanceNamed(NSAppearanceNameAqua),
+                _ => None,
+            }
+        };
+        ns_win.setAppearance(appearance.as_deref());
+        ns_win.invalidateShadow();
+    });
+}
+
+/// Main window: transparent titlebar + full-size content over HUD vibrancy, with the AppKit traffic
+/// lights hidden (the panel renders its own minimal controls). Native squircle, shadow, resize,
+/// ⌘M / ⌘W keep working because the style mask is untouched.
+#[cfg(target_os = "macos")]
+fn configure_mac_main_window(win: &tauri::WebviewWindow, theme: &str) {
+    use objc2_app_kit::{NSColor, NSWindowStyleMask, NSWindowTitleVisibility};
+    apply_mac_vibrancy(win, None);
+    with_ns_window(win, |ns_win| {
+        ns_win.setTitlebarAppearsTransparent(true);
+        ns_win.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        let mask = ns_win.styleMask();
+        if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
+            ns_win.setStyleMask(mask | NSWindowStyleMask::FullSizeContentView);
+        }
+        ns_win.setOpaque(false);
+        ns_win.setBackgroundColor(Some(&NSColor::clearColor()));
+        ns_win.setHasShadow(true);
+        hide_mac_traffic_lights(ns_win);
+    });
+    apply_mac_appearance(win, theme);
+}
+
+/// AppKit re-shows the standard buttons on some transitions (resize, focus, fullscreen exit), so this
+/// is idempotent and re-run from the window event handler.
+#[cfg(target_os = "macos")]
+fn hide_mac_traffic_lights(ns_win: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::NSWindowButton;
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = ns_win.standardWindowButton(kind) {
+            if !button.isHidden() {
+                button.setHidden(true);
+            }
+        }
+    }
+}
+
+/// Floating glass panel (PiP / drag-guide fallback): single 20pt squircle, squircle-shaped shadow.
+#[cfg(target_os = "macos")]
+fn configure_mac_glass_panel(win: &tauri::WebviewWindow, level: isize, theme: &str) {
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    apply_mac_vibrancy(win, Some(GLASS_RADIUS));
+    with_ns_window(win, |ns_win| {
+        ns_win.setLevel(level);
+        ns_win.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        apply_mac_glass_shape(ns_win, GLASS_RADIUS);
+    });
+    apply_mac_appearance(win, theme);
+}
+
+/// Re-mask + recompute the shadow once the WebView has attached/painted (and after resizes).
+#[cfg(target_os = "macos")]
+fn schedule_mac_glass_reshape(app: &tauri::AppHandle, label: &'static str) {
+    let h = app.clone();
+    std::thread::spawn(move || {
+        for delay in [120_u64, 480] {
+            std::thread::sleep(Duration::from_millis(delay));
+            let h2 = h.clone();
+            let _ = h.run_on_main_thread(move || {
+                if let Some(w) = h2.get_webview_window(label) {
+                    with_ns_window(&w, |ns_win| apply_mac_glass_shape(ns_win, GLASS_RADIUS));
+                }
+            });
+        }
+    });
+}
+
+/// Animated resize keeping the window's top-center fixed and inside the current screen's visibleFrame.
+#[cfg(target_os = "macos")]
+fn mac_animate_main_frame(win: &tauri::WebviewWindow, mode: (f64, f64, f64, f64)) {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let (w, h, min_w, min_h) = mode;
+    with_ns_window(win, |ns_win| {
+        let frame = ns_win.frame();
+        let top = frame.origin.y + frame.size.height;
+        let center_x = frame.origin.x + frame.size.width / 2.0;
+        let mut x = center_x - w / 2.0;
+        let mut y = top - h;
+        if let Some(screen) = ns_win.screen() {
+            let vf = screen.visibleFrame();
+            let max_x = vf.origin.x + vf.size.width - w;
+            let max_y = vf.origin.y + vf.size.height - h;
+            x = x.min(max_x).max(vf.origin.x);
+            y = y.min(max_y).max(vf.origin.y);
+        }
+        let growing = w > frame.size.width || h > frame.size.height;
+        // Never let a stale minimum fight the shrink; when growing apply the new minimum afterwards.
+        if !growing {
+            ns_win.setContentMinSize(NSSize::new(min_w, min_h));
+        } else {
+            ns_win.setContentMinSize(NSSize::new(min_w.min(frame.size.width), min_h.min(frame.size.height)));
+        }
+        let rect = NSRect::new(NSPoint::new(x.round(), y.round()), NSSize::new(w, h));
+        ns_win.setFrame_display_animate(rect, true, true);
+        ns_win.setContentMinSize(NSSize::new(min_w, min_h));
+        hide_mac_traffic_lights(ns_win);
+    });
+}
+
+// ───────────────────────────── Windows native glass ─────────────────────────────
+
+#[cfg(target_os = "windows")]
+fn win_round_corners(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
+    const DWMWCP_ROUND: i32 = 2;
+    if let Ok(hwnd) = win.hwnd() {
+        let pref: i32 = DWMWCP_ROUND;
+        unsafe {
+            // Ignored (returns an error HRESULT) before Windows 11 — harmless.
+            let _ = DwmSetWindowAttribute(
+                hwnd.0 as _,
+                DWMWA_WINDOW_CORNER_PREFERENCE as _,
+                &pref as *const i32 as *const std::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn win_is_dark(win: &tauri::WebviewWindow, theme: &str) -> bool {
+    match theme {
+        "dark" => true,
+        "light" => false,
+        _ => win.theme().map(|t| t == tauri::Theme::Dark).unwrap_or(true),
+    }
+}
+
+/// Mica on the main window (Win11), Acrylic on floating panels, Blur as last resort (Win10).
+#[cfg(target_os = "windows")]
+fn win_apply_backdrop(win: &tauri::WebviewWindow, prefer_mica: bool, theme: &str) {
+    let dark = win_is_dark(win, theme);
+    let tint: (u8, u8, u8, u8) = if dark { (7, 11, 14, 150) } else { (248, 247, 244, 150) };
+    let _ = window_vibrancy::clear_mica(win);
+    let _ = window_vibrancy::clear_acrylic(win);
+    let _ = window_vibrancy::clear_blur(win);
+    if prefer_mica && window_vibrancy::apply_mica(win, Some(dark)).is_ok() {
+        return;
+    }
+    if window_vibrancy::apply_acrylic(win, Some(tint)).is_err() {
+        let _ = window_vibrancy::apply_blur(win, Some(tint));
+    }
+}
+
+/// Applies theme + native material to one of our glass windows on any platform.
+fn apply_window_theme(win: &tauri::WebviewWindow, theme: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let t = theme.to_string();
+        let _ = win.run_on_main_thread(move || apply_mac_appearance(&w, &t));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = win.set_theme(tauri_theme(theme));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win_apply_backdrop(win, win.label() == "main", theme);
+    }
+}
+
+// ───────────────────────────── Notch activity tray ─────────────────────────────
+
+const NOTCH_TRAY_MAX_EXTRA: f64 = 220.0;
+const NOTCH_TRAY_MIN_W: f64 = 344.0;
+
+/// Collapsed notch/pill frame + the anchor the activity tray grows from.
+/// macOS: anchor = (notch center x, screen top y in Cocoa coords) → tray grows DOWN under the notch.
+/// Windows/Linux: anchor = (pill right edge, pill bottom edge) in logical px → tray grows UP.
+#[derive(Clone, Copy, Debug)]
+struct NotchGeometry {
+    base_w: f64,
+    base_h: f64,
+    anchor_x: f64,
+    anchor_y: f64,
+    bounds_x: f64,
+    bounds_w: f64,
+    extra: f64,
+}
+
+impl NotchGeometry {
+    fn frame_size(&self) -> (f64, f64) {
+        if self.extra > 1.0 {
+            (self.base_w.max(NOTCH_TRAY_MIN_W), self.base_h + self.extra.clamp(0.0, NOTCH_TRAY_MAX_EXTRA))
+        } else {
+            (self.base_w, self.base_h)
+        }
+    }
+}
+
+fn store_notch_geometry(app: &tauri::AppHandle, g: NotchGeometry) {
+    if let Ok(mut slot) = app.state::<ProcessGuard>().notch_geometry.lock() {
+        *slot = Some(g);
+    }
+}
+
+fn load_notch_geometry(app: &tauri::AppHandle) -> Option<NotchGeometry> {
+    app.state::<ProcessGuard>().notch_geometry.lock().ok().and_then(|g| *g)
+}
+
+/// macOS: must run on the main thread.
+fn apply_notch_frame(win: &tauri::WebviewWindow, g: &NotchGeometry) {
+    let (w, h) = g.frame_size();
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSColor, NSStatusWindowLevel};
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        with_ns_window(win, |ns_win| {
+            let max_x = g.bounds_x + g.bounds_w - w;
+            let x = (g.anchor_x - w / 2.0).min(max_x).max(g.bounds_x).round();
+            // Top stays glued to the screen edge; collapsed == exactly bar_h so nothing below is blocked
+            let y = (g.anchor_y - h).round();
+            ns_win.setLevel(NSStatusWindowLevel + 3);
+            ns_win.setOpaque(false);
+            ns_win.setBackgroundColor(Some(&NSColor::clearColor()));
+            ns_win.setHasShadow(false);
+            ns_win.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let x = (g.anchor_x - w).min(g.bounds_x + g.bounds_w - w).max(g.bounds_x);
+        let y = (g.anchor_y - h).max(0.0);
+        let _ = win.set_size(LogicalSize::new(w, h));
+        let _ = win.set_position(LogicalPosition::new(x, y));
+    }
+}
+
+/// Collapse the tray natively (e.g. when the PiP opens right where the tray would be).
+fn collapse_notch_tray(app: &tauri::AppHandle) {
+    let Some(mut g) = load_notch_geometry(app) else { return };
+    if g.extra <= 1.0 {
+        return;
+    }
+    g.extra = 0.0;
+    store_notch_geometry(app, g);
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = h.get_webview_window("notch") {
+            apply_notch_frame(&w, &g);
+        }
+    });
+}
+
+fn emit_pip_visibility(app: &tauri::AppHandle, open: bool) {
+    use tauri::Emitter;
+    let _ = app.emit("pip-visibility", open);
+}
+
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy)]
 struct MacNotchMetrics {
     has_notch: bool,
     screen_x: f64,
+    screen_w: f64,
     screen_max_y: f64,
     notch_w: f64,
     bar_h: f64,
@@ -417,6 +791,7 @@ fn detect_mac_notch_metrics() -> Option<MacNotchMetrics> {
     Some(MacNotchMetrics {
         has_notch,
         screen_x: frame.origin.x,
+        screen_w: frame.size.width,
         screen_max_y,
         notch_w,
         bar_h,
@@ -464,6 +839,7 @@ fn ensure_notch_window(app: &tauri::AppHandle) {
         let m = detect_mac_notch_metrics().unwrap_or(MacNotchMetrics {
             has_notch: false,
             screen_x: 0.0,
+            screen_w: 1440.0,
             screen_max_y: 900.0,
             notch_w: 0.0,
             bar_h: 30.0,
@@ -496,6 +872,18 @@ fn ensure_notch_window(app: &tauri::AppHandle) {
         };
 
         let Ok(parsed) = url.parse() else { return };
+        store_notch_geometry(
+            app,
+            NotchGeometry {
+                base_w: width,
+                base_h: height,
+                anchor_x: m.center_x,
+                anchor_y: m.screen_max_y,
+                bounds_x: m.screen_x,
+                bounds_w: m.screen_w,
+                extra: 0.0,
+            },
+        );
         if let Ok(win) = WebviewWindowBuilder::new(app, "notch", WebviewUrl::External(parsed))
             .title("Jarvis")
             .inner_size(width, height)
@@ -518,6 +906,12 @@ fn ensure_notch_window(app: &tauri::AppHandle) {
                 let _ = h.run_on_main_thread(move || {
                     if let Some(w) = h2.get_webview_window("notch") {
                         configure_mac_notch_window(&w, &m, width, height);
+                        // Never undo an activity tray that already expanded during these 250ms
+                        if let Some(g) = load_notch_geometry(&h2) {
+                            if g.extra > 1.0 {
+                                apply_notch_frame(&w, &g);
+                            }
+                        }
                     }
                 });
             });
@@ -534,14 +928,28 @@ fn ensure_notch_window(app: &tauri::AppHandle) {
         let mut y = 600.0_f64;
         let width = 240.0_f64;
         let height = 40.0_f64;
+        let mut sw = x + width + 16.0;
 
         if let Ok(Some(monitor)) = app.primary_monitor() {
             let scale = monitor.scale_factor();
-            let sw = monitor.size().width as f64 / scale;
+            sw = monitor.size().width as f64 / scale;
             let sh = monitor.size().height as f64 / scale;
             x = (sw - width - 16.0).max(0.0);
             y = (sh - height - 58.0).max(0.0);
         }
+        // Pill is anchored by its bottom-right corner; the activity tray grows UP from it
+        store_notch_geometry(
+            app,
+            NotchGeometry {
+                base_w: width,
+                base_h: height,
+                anchor_x: x + width,
+                anchor_y: y + height,
+                bounds_x: 0.0,
+                bounds_w: sw,
+                extra: 0.0,
+            },
+        );
 
         if let Ok(win) = WebviewWindowBuilder::new(app, "notch", WebviewUrl::External(parsed))
             .title("Jarvis")
@@ -568,16 +976,17 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     }
     let url = format!("{}/pip.html", base_url(app));
     let parsed = url.parse().ok()?;
-    let width = 400.0_f64;
-    let height = 340.0_f64;
+    let (width, height) = PIP_SIZE;
     let mut x = 500.0_f64;
     let mut y = 40.0_f64;
+    let theme = current_theme(app);
 
     #[cfg(target_os = "macos")]
     {
         if let Some(m) = detect_mac_notch_metrics() {
+            // Centered right under the hardware notch / menu bar
             x = (m.center_x - width / 2.0).max(m.screen_x + 12.0).round();
-            y = (m.bar_h + 6.0).round();
+            y = (m.bar_h + 8.0).round();
         } else if let Ok(Some(monitor)) = app.primary_monitor() {
             let scale = monitor.scale_factor();
             let sw = monitor.size().width as f64 / scale;
@@ -597,9 +1006,10 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
         }
     }
 
-    WebviewWindowBuilder::new(app, "pip", WebviewUrl::External(parsed))
+    let builder = WebviewWindowBuilder::new(app, "pip", WebviewUrl::External(parsed))
         .title("Mini-TV Jarvis")
         .inner_size(width, height)
+        .min_inner_size(PIP_MIN_SIZE.0, PIP_MIN_SIZE.1)
         .position(x, y)
         .decorations(false)
         .transparent(true)
@@ -608,8 +1018,32 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
         .skip_taskbar(true)
         .resizable(true)
         .focused(false)
-        .build()
-        .ok()
+        .theme(tauri_theme(&theme));
+    // Windows: the DWM frame shadow is what draws the square outline behind a CSS-rounded window
+    #[cfg(target_os = "windows")]
+    let builder = builder.shadow(false);
+
+    let win = builder.build().ok()?;
+    // The PiP sits right under the notch: never leave the activity tray expanded on top of it
+    collapse_notch_tray(app);
+    emit_pip_visibility(app, true);
+
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let t = theme.clone();
+        let _ = app.run_on_main_thread(move || {
+            use objc2_app_kit::NSFloatingWindowLevel;
+            configure_mac_glass_panel(&w, NSFloatingWindowLevel, &t);
+        });
+        schedule_mac_glass_reshape(app, "pip");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win_round_corners(&win);
+        win_apply_backdrop(&win, false, &theme);
+    }
+    Some(win)
 }
 
 #[tauri::command]
@@ -671,7 +1105,8 @@ async fn open_drag_guide(app: tauri::AppHandle, kind: Option<String>) {
         y = (sh - height - 44.0).max(120.0);
     }
 
-    if let Ok(win) = WebviewWindowBuilder::new(&app, "drag-guide", WebviewUrl::External(parsed))
+    let theme = current_theme(&app);
+    let builder = WebviewWindowBuilder::new(&app, "drag-guide", WebviewUrl::External(parsed))
         .title("Arraste o Jarvis para as Permissões")
         .inner_size(width, height)
         .position(x, y)
@@ -682,27 +1117,26 @@ async fn open_drag_guide(app: tauri::AppHandle, kind: Option<String>) {
         .skip_taskbar(true)
         .resizable(false)
         .focused(false)
-        .build()
-    {
+        .theme(tauri_theme(&theme));
+    #[cfg(target_os = "windows")]
+    let builder = builder.shadow(false);
+
+    if let Ok(win) = builder.build() {
         #[cfg(target_os = "macos")]
         {
             let win_mac = win.clone();
+            let t = theme.clone();
             let _ = app.run_on_main_thread(move || {
-                use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
-                if let Ok(ns_ptr) = win_mac.ns_window() {
-                    if !ns_ptr.is_null() {
-                        unsafe {
-                            let ns_win = &*(ns_ptr as *const NSWindow);
-                            ns_win.setLevel(NSStatusWindowLevel + 1);
-                            ns_win.setCollectionBehavior(
-                                NSWindowCollectionBehavior::CanJoinAllSpaces
-                                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
-                            );
-                            ns_win.orderFrontRegardless();
-                        }
-                    }
-                }
+                use objc2_app_kit::NSStatusWindowLevel;
+                configure_mac_glass_panel(&win_mac, NSStatusWindowLevel + 1, &t);
+                with_ns_window(&win_mac, |ns_win| ns_win.orderFrontRegardless());
             });
+            schedule_mac_glass_reshape(&app, "drag-guide");
+        }
+        #[cfg(target_os = "windows")]
+        {
+            win_round_corners(&win);
+            win_apply_backdrop(&win, false, &theme);
         }
         let _ = win.show();
     }
@@ -809,6 +1243,150 @@ fn allow_desktop_foreground(state: State<'_, ProcessGuard>) -> bool {
     true
 }
 
+#[tauri::command]
+fn get_platform_chrome() -> serde_json::Value {
+    let platform = if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    };
+    serde_json::json!({
+        "platform": platform,
+        "nativeTrafficLights": false,
+        "vibrancy": cfg!(any(target_os = "macos", target_os = "windows")),
+    })
+}
+
+#[tauri::command]
+fn set_window_mode(app: tauri::AppHandle, mode: String) -> Result<serde_json::Value, String> {
+    let dims = match mode.as_str() {
+        "compact" => MAIN_MODE_COMPACT,
+        "setup" => MAIN_MODE_SETUP,
+        other => return Err(format!("Modo de janela inválido: {other}")),
+    };
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Janela principal não encontrada".to_string())?;
+    if win.is_fullscreen().unwrap_or(false) {
+        let _ = win.set_fullscreen(false);
+    }
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        app.run_on_main_thread(move || mac_animate_main_frame(&w, dims))
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (w, h, min_w, min_h) = dims;
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let old_pos = win.outer_position().ok();
+        let old_size = win.outer_size().ok();
+        let (cur_w, cur_h) = old_size
+            .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
+            .unwrap_or((w, h));
+        let _ = win.set_min_size(Some(LogicalSize::new(min_w.min(cur_w), min_h.min(cur_h))));
+        let _ = win.set_size(LogicalSize::new(w, h));
+        let _ = win.set_min_size(Some(LogicalSize::new(min_w, min_h)));
+        if let (Some(pos), Some(size)) = (old_pos, old_size) {
+            // Keep top-center fixed, clamped inside the monitor
+            let center_x = (pos.x as f64 + size.width as f64 / 2.0) / scale;
+            let mut x = center_x - w / 2.0;
+            let mut y = pos.y as f64 / scale;
+            if let Ok(Some(m)) = win.current_monitor() {
+                let ms = m.scale_factor();
+                let mx = m.position().x as f64 / ms;
+                let my = m.position().y as f64 / ms;
+                let mw = m.size().width as f64 / ms;
+                let mh = m.size().height as f64 / ms;
+                x = x.min(mx + mw - w).max(mx);
+                y = y.min(my + mh - h - 48.0).max(my);
+            }
+            let _ = win.set_position(LogicalPosition::new(x.round(), y.round()));
+        }
+    }
+
+    Ok(serde_json::json!({ "mode": mode, "width": dims.0, "height": dims.1 }))
+}
+
+#[tauri::command]
+fn set_window_theme(app: tauri::AppHandle, theme: String) -> Result<String, String> {
+    let t = match theme.as_str() {
+        "dark" | "light" | "system" => theme.clone(),
+        other => return Err(format!("Tema inválido: {other}")),
+    };
+    if let Ok(mut slot) = app.state::<ProcessGuard>().window_theme.lock() {
+        *slot = t.clone();
+    }
+    for label in ["main", "pip", "drag-guide"] {
+        if let Some(win) = app.get_webview_window(label) {
+            apply_window_theme(&win, &t);
+        }
+    }
+    Ok(t)
+}
+
+#[tauri::command]
+fn window_minimize(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+}
+
+#[tauri::command]
+fn window_toggle_maximize(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        } else {
+            let _ = win.maximize();
+        }
+    }
+}
+
+/// Same semantics as the native close button: hide to Notch / Tray, keep MCP + PC control alive.
+#[tauri::command]
+fn window_close(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+}
+
+/// Dynamic-Island activity tray under the notch (macOS) / above the pill (Windows).
+/// `extra_height <= 1` collapses back to the exact notch/pill frame (never blocks clicks below it).
+#[tauri::command]
+fn set_notch_tray_height(app: tauri::AppHandle, extra_height: f64) -> Result<serde_json::Value, String> {
+    let mut g = load_notch_geometry(&app).ok_or_else(|| "Notch ainda não foi criado".to_string())?;
+    let extra = if extra_height.is_finite() && extra_height > 1.0 {
+        extra_height.clamp(0.0, NOTCH_TRAY_MAX_EXTRA)
+    } else {
+        0.0
+    };
+    g.extra = extra;
+    store_notch_geometry(&app, g);
+    let (w, h) = g.frame_size();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(win) = handle.get_webview_window("notch") {
+            apply_notch_frame(&win, &g);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "expanded": extra > 1.0, "width": w, "height": h }))
+}
+
+#[tauri::command]
+fn is_pip_open(app: tauri::AppHandle) -> bool {
+    app.get_webview_window("pip").is_some()
+}
+
 fn trigger_panic_http(port: u16, token: String) {
     std::thread::spawn(move || {
         if let Ok(mut stream) = TcpStream::connect_timeout(
@@ -839,6 +1417,8 @@ fn main() {
             desktop_helper_pid: Mutex::new(None),
             active_port: Mutex::new(PANEL_PORT_START),
             gateway_token: Mutex::new(String::new()),
+            window_theme: Mutex::new("dark".to_string()),
+            notch_geometry: Mutex::new(None),
             #[cfg(target_os = "windows")]
             job_handle: Mutex::new(create_kill_on_close_job()),
         })
@@ -852,9 +1432,32 @@ fn main() {
             start_app_drag,
             move_to_applications,
             allow_desktop_foreground,
+            get_platform_chrome,
+            set_window_mode,
+            set_window_theme,
+            window_minimize,
+            window_toggle_maximize,
+            window_close,
+            set_notch_tray_height,
+            is_pip_open,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+
+            // Native window chrome for the main panel (frameless + glass) before anything paints
+            if let Some(main_win) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                configure_mac_main_window(&main_win, &current_theme(&handle));
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = main_win.set_decorations(false);
+                    let _ = main_win.set_shadow(true);
+                    win_round_corners(&main_win);
+                    win_apply_backdrop(&main_win, true, &current_theme(&handle));
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+                let _ = &main_win;
+            }
             let home_dir = resolve_jarvis_home();
             let token = load_or_create_gateway_token(&home_dir);
             let ipc_endpoint = compute_desktop_ipc_endpoint(&home_dir);
@@ -989,11 +1592,37 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "pip" {
+                if let WindowEvent::Destroyed = event {
+                    emit_pip_visibility(window.app_handle(), false);
+                }
+            }
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     // Hide main panel to tray/notch so MCP + background PC control stays alive
                     api.prevent_close();
                     let _ = window.hide();
+                }
+            }
+            // Keep the squircle mask + squircle-shaped shadow exact while the glass panels resize
+            #[cfg(target_os = "macos")]
+            if window.label() == "main" {
+                if let WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ThemeChanged(_) = event {
+                    if let Ok(ptr) = window.ns_window() {
+                        if let Some(ns_win) = ns_window_from_ptr(ptr) {
+                            hide_mac_traffic_lights(ns_win);
+                        }
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(window.label(), "pip" | "drag-guide") {
+                if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
+                    if let Ok(ptr) = window.ns_window() {
+                        if let Some(ns_win) = ns_window_from_ptr(ptr) {
+                            apply_mac_glass_shape(ns_win, GLASS_RADIUS);
+                        }
+                    }
                 }
             }
         })

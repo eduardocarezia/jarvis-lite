@@ -3,9 +3,20 @@
 
 let snapshot = null;
 let ws = null;
+let pipWs = null;
 let activeChromeInstallRunId = null;
 let activeStep = "pc";
 let permPollTimer = null;
+let actionLogs = [];
+let liveStepLabel = "";
+let windowMode = null; // "setup" | "compact"
+let userPickedMode = false;
+let platformChrome = { platform: "web", nativeTrafficLights: false, vibrancy: false };
+let approvalTicker = null;
+
+const STEP_ORDER = ["pc", "mcp", "chrome", "whatsapp", "recordings"];
+const STEP_NAMES = { pc: "PC", mcp: "Sua IA", chrome: "Chrome", whatsapp: "WhatsApp", recordings: "Revisão" };
+const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
 function esc(str) {
   return String(str ?? "")
@@ -37,16 +48,205 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function setActiveStep(step) {
+// ---------------------------------------------------------------------------
+// Tema Claro / Escuro / Auto (sincronizado entre Painel, Mini-TV e Notch)
+// ---------------------------------------------------------------------------
+const THEME_KEY = "jarvis.theme";
+const THEME_CYCLE = ["dark", "light", "system"];
+const THEME_LABEL = { dark: "Escuro", light: "Claro", system: "Auto" };
+const darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+let themeChannel = null;
+try {
+  themeChannel = new BroadcastChannel("jarvis-theme");
+} catch {}
+
+function readThemePref() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    if (v === "light" || v === "system" || v === "dark") return v;
+  } catch {}
+  return "dark";
+}
+
+function resolveTheme(pref) {
+  if (pref === "system") return darkQuery && !darkQuery.matches ? "light" : "dark";
+  return pref;
+}
+
+function clearThemeAnim() {
+  clearTimeout(applyTheme._t);
+  applyTheme._t = null;
+  document.documentElement.classList.remove("theme-anim");
+}
+
+function applyTheme(pref, { animate = false } = {}) {
+  const root = document.documentElement;
+  const resolved = resolveTheme(pref);
+  const canAnimate = animate && !reduceMotion?.matches && !document.hidden && document.visibilityState === "visible";
+  clearThemeAnim();
+  if (canAnimate) {
+    root.classList.add("theme-anim");
+    applyTheme._t = setTimeout(clearThemeAnim, 320);
+  }
+  root.setAttribute("data-theme-pref", pref);
+  root.setAttribute("data-theme", resolved);
+
+  const glyph = document.getElementById("btn-theme-glyph");
+  const btn = document.getElementById("btn-theme");
+  if (glyph && btn) {
+    glyph.textContent = pref === "dark" ? "☾" : pref === "light" ? "☀" : "Auto";
+    btn.classList.toggle("is-auto", pref === "system");
+    btn.title = `Tema: ${THEME_LABEL[pref]} — clique para alternar`;
+  }
+  const footLabel = document.getElementById("foot-theme-label");
+  if (footLabel) footLabel.textContent = THEME_LABEL[pref];
+}
+
+function setThemePref(pref) {
+  try {
+    localStorage.setItem(THEME_KEY, pref);
+  } catch {}
+  applyTheme(pref, { animate: true });
+  try {
+    themeChannel?.postMessage({ type: "theme", pref });
+  } catch {}
+  void invokeTauri("set_window_theme", { theme: pref });
+}
+
+function cycleTheme() {
+  const cur = readThemePref();
+  const next = THEME_CYCLE[(THEME_CYCLE.indexOf(cur) + 1) % THEME_CYCLE.length];
+  setThemePref(next);
+}
+
+window.addEventListener("storage", (e) => {
+  if (e.key === THEME_KEY) applyTheme(readThemePref(), { animate: true });
+});
+if (themeChannel) {
+  themeChannel.onmessage = (e) => {
+    if (e.data?.type === "theme") applyTheme(readThemePref(), { animate: true });
+  };
+}
+darkQuery?.addEventListener?.("change", () => {
+  if (readThemePref() === "system") applyTheme("system", { animate: true });
+});
+
+// ---------------------------------------------------------------------------
+// Janela frameless: plataforma, semáforos nativos e controles Windows
+// ---------------------------------------------------------------------------
+function normalizePlatform(p) {
+  const v = String(p || "").toLowerCase();
+  if (v.startsWith("mac") || v === "darwin") return "macos";
+  if (v.startsWith("win")) return "windows";
+  if (v === "linux") return "linux";
+  return "web";
+}
+
+async function initPlatformChrome() {
+  const root = document.documentElement;
+  const res = await invokeTauri("get_platform_chrome");
+  if (res && typeof res === "object") {
+    platformChrome = {
+      platform: normalizePlatform(res.platform),
+      nativeTrafficLights: Boolean(res.nativeTrafficLights),
+      vibrancy: Boolean(res.vibrancy),
+    };
+  } else {
+    platformChrome = { platform: "web", nativeTrafficLights: false, vibrancy: false };
+  }
+  const inTauri = Boolean(window.__TAURI__?.core?.invoke);
+  root.setAttribute("data-platform", platformChrome.platform);
+  root.setAttribute("data-traffic", platformChrome.nativeTrafficLights ? "native" : "none");
+  root.setAttribute("data-vibrancy", platformChrome.vibrancy ? "true" : "false");
+  // Botões próprios (Minimizar + Fechar) sempre que o shell não desenhar semáforos nativos
+  root.setAttribute("data-win-controls", inTauri && !platformChrome.nativeTrafficLights ? "true" : "false");
+}
+
+document.getElementById("win-min").addEventListener("click", () => invokeTauri("window_minimize"));
+document.getElementById("win-close").addEventListener("click", () => invokeTauri("window_close"));
+
+// ---------------------------------------------------------------------------
+// Modos da janela: Setup (720×660) ↔ Compacto (400×580)
+// ---------------------------------------------------------------------------
+function setWindowMode(mode, { fromUser = false } = {}) {
+  if (mode !== "setup" && mode !== "compact") return;
+  if (fromUser) userPickedMode = true;
+  const app = document.getElementById("app");
+  const changed = windowMode !== mode;
+  windowMode = mode;
+  // Evita congelar a animação de entrada no WebKit quando a janela está ocluída
+  const occluded = document.hidden || document.visibilityState !== "visible";
+  app.classList.toggle("no-anim", occluded);
+  app.dataset.mode = mode;
+  app.classList.remove("is-booting");
+
+  const btn = document.getElementById("btn-mode");
+  if (btn) {
+    btn.textContent = mode === "setup" ? "Compacto" : "Configurar";
+    btn.title = mode === "setup" ? "Alternar para o modo Compacto (⌘M)" : "Abrir a configuração completa (⌘M)";
+  }
+  if (changed) void invokeTauri("set_window_mode", { mode });
+  schedulePermissionPolling();
+}
+
+function toggleWindowMode() {
+  setWindowMode(windowMode === "compact" ? "setup" : "compact", { fromUser: true });
+}
+
+function openSetupStep(step) {
+  setWindowMode("setup", { fromUser: true });
+  setActiveStep(step);
+}
+
+let autoModeDecided = false;
+function decideInitialMode() {
+  if (userPickedMode || autoModeDecided) return;
+  autoModeDecided = true;
+  const ready = isPcReady(snapshot) && hasAnyMcpReady(snapshot) && Boolean(snapshot?.chrome?.connected);
+  setWindowMode(ready ? "compact" : "setup");
+  if (!ready) {
+    // Abre direto no primeiro passo pendente
+    if (!isPcReady(snapshot)) setActiveStep("pc", { silent: true });
+    else if (!hasAnyMcpReady(snapshot)) setActiveStep("mcp", { silent: true });
+    else setActiveStep("chrome", { silent: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Passos (tracinhos de progresso + transição em mola)
+// ---------------------------------------------------------------------------
+function setActiveStep(step, { silent = false } = {}) {
+  const prevIdx = STEP_ORDER.indexOf(activeStep);
+  const nextIdx = STEP_ORDER.indexOf(step);
+  const dir = nextIdx >= prevIdx ? 1 : -1;
   activeStep = step;
-  document.querySelectorAll(".step-tab").forEach((b) => {
+  const occluded = document.hidden || document.visibilityState !== "visible";
+  if (occluded) document.getElementById("app")?.classList.add("no-anim");
+
+  document.querySelectorAll(".step-dash, .step-review").forEach((b) => {
     const active = b.dataset.step === step;
     b.classList.toggle("active", active);
-    b.setAttribute("aria-selected", active ? "true" : "false");
+    if (b.hasAttribute("role")) b.setAttribute("aria-selected", active ? "true" : "false");
   });
   document.querySelectorAll(".panel").forEach((p) => {
-    p.classList.toggle("active", p.id === `panel-${step}`);
+    const isTarget = p.id === `panel-${step}`;
+    if (isTarget) {
+      p.style.setProperty("--enter-x", silent ? "0px" : `${dir * 16}px`);
+      if (!p.classList.contains("active")) {
+        p.classList.add("active");
+      }
+    } else {
+      p.classList.remove("active");
+    }
   });
+
+  const label = document.getElementById("step-progress-label");
+  if (label) {
+    label.textContent =
+      step === "recordings" ? "Revisão de ações" : `Passo ${nextIdx + 1} de 4 · ${STEP_NAMES[step]}`;
+  }
+  const content = document.getElementById("setup-content");
+  if (content && !silent) content.scrollTop = 0;
   schedulePermissionPolling();
 }
 
@@ -103,13 +303,33 @@ function hasActiveAutomation(snap) {
   return (snap.harnessRuns || []).some((r) => r.status === "running");
 }
 
-function setStepDone(step, done, numberText) {
-  const tab = document.querySelector(`.step-tab[data-step="${step}"]`);
-  const circle = tab?.querySelector(".step-circle");
-  if (tab) tab.classList.toggle("done", Boolean(done));
-  if (circle) circle.textContent = done ? "✓" : numberText;
-  const conn = document.querySelector(`.step-connector[data-after="${step}"]`);
-  if (conn) conn.classList.toggle("done", Boolean(done));
+function setStepDone(step, done) {
+  const dash = document.querySelector(`.step-dash[data-step="${step}"]`);
+  if (dash) dash.classList.toggle("done", Boolean(done));
+}
+
+function computeGlobalState() {
+  const pcOk = isPcReady(snapshot);
+  const mcpOk = hasAnyMcpReady(snapshot);
+  const chOk = Boolean(snapshot?.chrome?.connected);
+  const running = hasActiveAutomation(snapshot);
+  const paused = Boolean(snapshot?.chrome?.paused);
+  if (running && !paused) return { key: "live", dot: "dot live", text: "Atuando agora", orb: "live" };
+  if (paused) return { key: "paused", dot: "dot warn", text: "Pausado", orb: "paused" };
+  if (pcOk && chOk) return { key: "ready", dot: "dot ok", text: "Pronto para uso", orb: "ready" };
+  if (pcOk && mcpOk) return { key: "partial", dot: "dot ok", text: "Falta o Chrome", orb: "ready" };
+  if (pcOk) return { key: "partial", dot: "dot ok", text: "PC liberado", orb: "ready" };
+  if (snapshot?.desktop?.serviceOnline) return { key: "warn", dot: "dot warn", text: "Faltam permissões", orb: "warn" };
+  return { key: "offline", dot: "dot", text: "Iniciando serviço", orb: "idle" };
+}
+
+function applyPanicButton(btn, { paused, running, filledWhenPaused }) {
+  if (!btn) return;
+  btn.classList.toggle("active-run", !paused && running);
+  btn.classList.toggle("is-paused", paused);
+  btn.classList.toggle("is-filled", Boolean(filledWhenPaused && paused));
+  btn.textContent = paused ? "Iniciar" : running ? "Parar agora" : "Parar";
+  btn.title = paused ? "Retomar todas as automações do Jarvis" : "Parar todas as automações agora";
 }
 
 function renderTopStatus() {
@@ -121,40 +341,21 @@ function renderTopStatus() {
   const running = hasActiveAutomation(snapshot);
   const paused = Boolean(snapshot.chrome?.paused);
 
-  setStepDone("pc", pcOk, "1");
-  setStepDone("mcp", mcpOk, "2");
-  setStepDone("chrome", chOk, "3");
-  setStepDone("whatsapp", waOk, "4");
+  setStepDone("pc", pcOk);
+  setStepDone("mcp", mcpOk);
+  setStepDone("chrome", chOk);
+  setStepDone("whatsapp", waOk);
 
+  const state = computeGlobalState();
   const globalDot = document.getElementById("global-dot");
   const globalText = document.getElementById("global-status-text");
-  if (running) {
-    globalDot.className = "dot live";
-    globalText.textContent = "Atuando agora";
-  } else if (paused) {
-    globalDot.className = "dot warn";
-    globalText.textContent = "Pausado";
-  } else if (pcOk && chOk) {
-    globalDot.className = "dot ok";
-    globalText.textContent = "Pronto para uso";
-  } else if (pcOk) {
-    globalDot.className = "dot ok";
-    globalText.textContent = "PC liberado";
-  } else if (snapshot.desktop?.serviceOnline) {
-    globalDot.className = "dot warn";
-    globalText.textContent = "Faltam permissões";
-  } else {
-    globalDot.className = "dot";
-    globalText.textContent = "Iniciando serviço";
-  }
+  globalDot.className = state.dot;
+  globalText.textContent = state.text;
+  document.getElementById("orb-setup").dataset.state = state.orb;
+  document.getElementById("orb-compact").dataset.state = state.orb;
 
-  const panicBtn = document.getElementById("btn-panic-top");
-  if (panicBtn) {
-    panicBtn.classList.toggle("active-run", !paused && running);
-    panicBtn.classList.toggle("is-paused", paused);
-    panicBtn.textContent = paused ? "Iniciar" : running ? "Parar agora" : "Parar";
-    panicBtn.title = paused ? "Retomar todas as automações do Jarvis" : "Parar todas as automações agora";
-  }
+  applyPanicButton(document.getElementById("btn-panic-top"), { paused, running, filledWhenPaused: false });
+  applyPanicButton(document.getElementById("btn-panic-compact"), { paused, running, filledWhenPaused: true });
 
   const recCount = snapshot.recordings?.sessions?.length || 0;
   const recBadge = document.getElementById("rec-count-badge");
@@ -162,12 +363,160 @@ function renderTopStatus() {
     recBadge.textContent = String(recCount);
     recBadge.classList.toggle("hidden", recCount === 0);
   }
+  const footCount = document.getElementById("foot-rec-count");
+  if (footCount) footCount.textContent = `(${recCount})`;
+
+  renderCompact(state);
 }
 
+// ---------------------------------------------------------------------------
+// Modo Compacto: Hero + conexões + atividade + aprovação inline
+// ---------------------------------------------------------------------------
+function renderCompact(state = computeGlobalState()) {
+  if (!snapshot) return;
+  const pcOk = isPcReady(snapshot);
+  const chOk = Boolean(snapshot.chrome?.connected);
+  const wa = snapshot.whatsapp;
+  const waOk = Boolean(wa?.connected);
+  const liveCount = snapshot.connectedMcpClients?.length || 0;
+
+  document.getElementById("hero-title").textContent = state.text;
+  let sub = "";
+  if (state.key === "live") {
+    sub = liveStepLabel || snapshot.chrome?.activeAgentTab?.label || "Sua IA está operando agora";
+  } else if (state.key === "paused") {
+    sub = "Toque em Iniciar para retomar";
+  } else if (state.key === "ready") {
+    sub = liveCount > 0 ? `${liveCount === 1 ? "1 IA conectada" : `${liveCount} IAs conectadas`} · PC e Chrome prontos` : "PC e Chrome prontos para sua IA";
+  } else if (state.key === "offline") {
+    sub = "Conectando ao serviço local";
+  } else {
+    sub = "Toque em uma conexão abaixo para concluir";
+  }
+  document.getElementById("hero-sub").textContent = sub;
+
+  const setConn = (id, ok, warn, text) => {
+    const dot = document.getElementById(`conn-dot-${id}`);
+    const st = document.getElementById(`conn-state-${id}`);
+    if (dot) dot.className = `conn-dot${ok ? " ok" : warn ? " warn" : ""}`;
+    if (st) st.textContent = text;
+  };
+  const perms = snapshot.desktop?.permissions;
+  setConn(
+    "pc",
+    pcOk,
+    !pcOk && Boolean(snapshot.desktop?.serviceOnline),
+    pcOk ? "Liberado" : snapshot.desktop?.serviceOnline ? (perms?.platform === "darwin" ? "Liberar permissões" : "Pendente") : "Offline",
+  );
+  setConn("chrome", chOk, false, chOk ? `Conectado · ${snapshot.chrome?.tabCount || 0} abas` : "Ativar extensão");
+  setConn(
+    "wa",
+    waOk,
+    false,
+    waOk ? `Conectado · ${wa?.allowSend ? "Ler e responder" : "Só ler mensagens"}` : "Opcional",
+  );
+
+  renderCompactApproval();
+  renderActivity();
+}
+
+function renderCompactApproval() {
+  const box = document.getElementById("compact-approval");
+  const pa = snapshot?.desktop?.pendingApproval;
+  const show = Boolean(pa && pa.status === "pending");
+  box.classList.toggle("hidden", !show);
+  if (!show) {
+    if (approvalTicker) {
+      clearInterval(approvalTicker);
+      approvalTicker = null;
+    }
+    return;
+  }
+  document.getElementById("compact-approval-text").textContent = `${pa.appName} — ${pa.actionSummary || pa.reason || ""}`;
+  const tick = () => {
+    const cur = snapshot?.desktop?.pendingApproval;
+    if (!cur || cur.status !== "pending") return;
+    const total = Math.max(1, (cur.expiresAt || 0) - (cur.createdAt || 0));
+    const left = Math.max(0, (cur.expiresAt || 0) - Date.now());
+    const frac = cur.expiresAt ? Math.min(1, left / total) : 1;
+    const ring = document.getElementById("compact-ring");
+    ring.style.strokeDashoffset = String(94.25 * (1 - frac));
+    ring.classList.toggle("low", frac < 0.3);
+    document.getElementById("compact-ring-secs").textContent = cur.expiresAt ? String(Math.ceil(left / 1000)) : "--";
+  };
+  tick();
+  if (!approvalTicker) approvalTicker = setInterval(tick, 250);
+}
+
+function actionGlyph(status) {
+  if (status === "done") return { cls: "done", txt: "✓" };
+  if (status === "running") return { cls: "running", txt: "" };
+  if (status === "error") return { cls: "error", txt: "✕" };
+  return { cls: "wait", txt: "" };
+}
+
+const SOURCE_LABEL = { chrome: "Chrome", desktop: "PC", whatsapp: "WhatsApp", harness: "IA" };
+
+function renderActivity() {
+  const list = document.getElementById("activity-list");
+  const nowEl = document.getElementById("activity-now");
+  if (!list) return;
+  const items = actionLogs.slice(0, 12);
+  if (items.length === 0) {
+    list.innerHTML = `<li class="activity-empty">Assim que sua IA usar o Jarvis, cada passo aparece aqui ao vivo.</li>`;
+    nowEl.textContent = liveStepLabel || "Sem ações recentes";
+    return;
+  }
+  const running = items.find((a) => a.status === "running");
+  nowEl.textContent = running ? running.summary : liveStepLabel || "Em espera";
+  list.innerHTML = items
+    .map((a) => {
+      const g = actionGlyph(a.status);
+      const dur =
+        typeof a.durationMs === "number"
+          ? `${(a.durationMs / 1000).toFixed(a.durationMs < 10_000 ? 1 : 0)} s`
+          : a.status === "running"
+            ? "…"
+            : a.status === "awaiting_approval"
+              ? "aguarda"
+              : "";
+      const src = a.source ? SOURCE_LABEL[a.source] || "" : "";
+      const title = a.error ? `${a.summary} — ${a.error}` : a.summary;
+      return `
+        <li class="activity-item" data-id="${esc(a.id)}" title="${esc(title)}">
+          <span class="act-glyph ${g.cls}">${g.txt}</span>
+          <span class="act-text">${esc(a.summary)}${src ? `<small>${esc(src)}</small>` : ""}</span>
+          <span class="act-dur">${esc(dur)}</span>
+        </li>`;
+    })
+    .join("");
+}
+
+async function loadActions() {
+  try {
+    const res = await api("/api/actions");
+    actionLogs = Array.isArray(res.actions) ? res.actions : [];
+    actionLogs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    renderActivity();
+  } catch {}
+}
+
+function upsertAction(entry) {
+  if (!entry?.id) return;
+  const idx = actionLogs.findIndex((x) => x.id === entry.id);
+  if (idx >= 0) actionLogs[idx] = entry;
+  else actionLogs.unshift(entry);
+  if (actionLogs.length > 60) actionLogs.length = 60;
+  renderActivity();
+}
+
+// ---------------------------------------------------------------------------
+// Passo 1 — Permissões do PC
+// ---------------------------------------------------------------------------
 function renderPcSection() {
   if (!snapshot?.desktop) return;
   const d = snapshot.desktop;
-  const p = d.permissions;
+  const p = d.permissions || {};
   const isMac = p.platform === "darwin";
   const allOk = isPcReady(snapshot);
 
@@ -196,7 +545,7 @@ function renderPcSection() {
     recTogglePc.checked = Boolean(snapshot.recordings.config.enabled);
   }
 
-  // Enforce max 1 primary filled CTA in Step 1 viewport
+  // Máximo 1 CTA preenchido no viewport do Passo 1
   let primaryClaimed = showTranslocation || showApproval;
 
   const list = document.getElementById("pc-permissions-list");
@@ -255,6 +604,9 @@ function renderPcSection() {
   schedulePermissionPolling();
 }
 
+// ---------------------------------------------------------------------------
+// Passo 2 — Conectar sua IA
+// ---------------------------------------------------------------------------
 function renderMcpClientRow(client, usePrimary) {
   const name = displayClientName(client);
   let statusHtml = `<span class="row-status">Instalado</span>`;
@@ -327,9 +679,7 @@ function renderMcpSection() {
   const visibleMain = primaryList.length > 0 ? primaryList : clients;
   const visibleHidden = primaryList.length > 0 ? secondaryList : [];
 
-  // Max 1 primary filled CTA in Step 2:
-  // If no AI is configured yet, highlight the top unconfigured detected AI's "Conectar";
-  // once at least one AI is configured/connected, promote "Continuar →" instead.
+  // Máximo 1 CTA preenchido no Passo 2
   let primaryClaimed = false;
   const list = document.getElementById("mcp-clients-list");
   list.innerHTML = visibleMain
@@ -358,6 +708,9 @@ function renderMcpSection() {
   if (nextBtn) nextBtn.className = primaryClaimed ? "btn-ghost" : "btn-primary";
 }
 
+// ---------------------------------------------------------------------------
+// Passo 3 — Google Chrome
+// ---------------------------------------------------------------------------
 function renderChromeSection() {
   if (!snapshot) return;
   const ch = snapshot.chrome;
@@ -367,7 +720,8 @@ function renderChromeSection() {
 
   document.getElementById("ext-dir-label").textContent = snapshot.extensionDir || "";
   document.getElementById("check-allow-js").checked = Boolean(ch.permissions?.allowJsEval);
-  document.getElementById("ta-denylist").value = (ch.permissions?.denylist || []).join("\n");
+  const ta = document.getElementById("ta-denylist");
+  if (document.activeElement !== ta) ta.value = (ch.permissions?.denylist || []).join("\n");
 
   const bridges = snapshot.harnessBridges || [];
   const readyBridges = bridges.filter((b) => b.available);
@@ -434,7 +788,7 @@ function renderChromeSection() {
   if (skipBtn) skipBtn.classList.toggle("hidden", Boolean(ch.connected));
   if (nextBtn) nextBtn.className = heroIsPrimary ? "btn-ghost" : "btn-primary";
 
-  // Live progress box: visible ONLY while running or on error/just-finished triggered in this session
+  // Caixa ao vivo: visível só enquanto roda, em erro ou recém-finalizada nesta sessão
   const liveBox = document.getElementById("chrome-install-live");
   if (activeChromeInstallRunId && liveBox) {
     const run = (snapshot.harnessRuns || []).find((r) => r.runId === activeChromeInstallRunId);
@@ -492,7 +846,7 @@ function renderChromeSection() {
     liveBox.classList.add("hidden");
   }
 
-  // Full technical bridge list lives inside collapsed <details>
+  // Lista técnica completa de bridges fica no <details> recolhido
   const bList = document.getElementById("bridges-list");
   bList.innerHTML = bridges
     .map((b) => {
@@ -510,6 +864,9 @@ function renderChromeSection() {
     .join("");
 }
 
+// ---------------------------------------------------------------------------
+// Passo 4 — WhatsApp
+// ---------------------------------------------------------------------------
 function updateWhatsAppPermissionChoice(allowSend) {
   const toggleEl = document.getElementById("toggle-wa-send");
   if (toggleEl) toggleEl.checked = Boolean(allowSend);
@@ -605,6 +962,9 @@ function renderWhatsAppSection() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Revisão (gravações)
+// ---------------------------------------------------------------------------
 function renderRecordingsSection() {
   if (!snapshot?.recordings) return;
   const rec = snapshot.recordings;
@@ -674,7 +1034,7 @@ function schedulePermissionPolling() {
     clearTimeout(permPollTimer);
     permPollTimer = null;
   }
-  if (!snapshot || activeStep !== "pc" || isPcReady(snapshot) || document.hidden) {
+  if (!snapshot || windowMode !== "setup" || activeStep !== "pc" || isPcReady(snapshot) || document.hidden) {
     return;
   }
   permPollTimer = setTimeout(async () => {
@@ -757,30 +1117,90 @@ function connectWs() {
       } else if (msg.type === "mcp_client_connected") {
         snapshot.connectedMcpClients = msg.clients;
         void loadSnapshot();
+      } else if (msg.type === "action_log") {
+        upsertAction(msg.entry);
       }
     } catch {}
   };
   ws.onclose = () => setTimeout(connectWs, 2500);
 }
 
-// Navigation & Topbar actions
-document.querySelectorAll(".step-tab, [data-step-jump]").forEach((btn) => {
+// Canal /ws/pip: rótulo do passo ao vivo para o Hero e a linha "Agora"
+function connectPipWs() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  pipWs = new WebSocket(`${proto}//${location.host}/ws/pip`);
+  pipWs.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.type === "pip_status") {
+        liveStepLabel = msg.active && !msg.paused ? String(msg.stepLabel || "") : "";
+        if (snapshot) renderCompact();
+      }
+    } catch {}
+  };
+  pipWs.onclose = () => setTimeout(connectPipWs, 3000);
+}
+
+// ---------------------------------------------------------------------------
+// Navegação, titlebar e atalhos
+// ---------------------------------------------------------------------------
+document.querySelectorAll(".step-dash, .step-review, [data-step-jump]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const target = btn.dataset.step || btn.dataset.stepJump;
     if (target) setActiveStep(target);
   });
 });
 
-document.addEventListener("visibilitychange", () => schedulePermissionPolling());
+document.querySelectorAll("[data-open-step]").forEach((btn) => {
+  btn.addEventListener("click", () => openSetupStep(btn.dataset.openStep));
+});
+
+document.getElementById("btn-theme").addEventListener("click", cycleTheme);
+document.getElementById("foot-theme").addEventListener("click", cycleTheme);
+document.getElementById("btn-mode").addEventListener("click", toggleWindowMode);
+document.getElementById("foot-setup").addEventListener("click", () => openSetupStep(activeStep === "recordings" ? "pc" : activeStep));
+document.getElementById("foot-review").addEventListener("click", () => openSetupStep("recordings"));
+
+document.addEventListener("visibilitychange", () => {
+  clearThemeAnim();
+  if (!document.hidden) document.getElementById("app")?.classList.remove("no-anim");
+  schedulePermissionPolling();
+});
+window.addEventListener("focus", () => {
+  clearThemeAnim();
+  document.getElementById("app")?.classList.remove("no-anim");
+});
+
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.altKey) return;
+  const tag = (e.target?.tagName || "").toLowerCase();
+  const typing = tag === "input" || tag === "textarea" || tag === "select";
+  const k = e.key.toLowerCase();
+  const stepByKey = { 1: "pc", 2: "mcp", 3: "chrome", 4: "whatsapp", 5: "recordings" };
+  if (stepByKey[k] && !e.shiftKey) {
+    e.preventDefault();
+    openSetupStep(stepByKey[k]);
+  } else if (k === "m" && !e.shiftKey && !typing) {
+    e.preventDefault();
+    toggleWindowMode();
+  } else if (k === "t" && !e.shiftKey && !typing) {
+    e.preventDefault();
+    void invokeTauri("toggle_pip_window");
+  }
+});
 
 document.getElementById("btn-open-pip-top").addEventListener("click", () => invokeTauri("toggle_pip_window"));
+document.getElementById("btn-pip-compact").addEventListener("click", () => invokeTauri("toggle_pip_window"));
 document.getElementById("btn-move-apps").addEventListener("click", () => invokeTauri("move_to_applications"));
 
-document.getElementById("btn-panic-top").addEventListener("click", async () => {
+async function togglePanic() {
   const paused = Boolean(snapshot?.chrome?.paused);
   await api(paused ? "/api/resume" : "/api/panic", { method: "POST", body: "{}" }).catch(() => {});
   await loadSnapshot();
-});
+}
+document.getElementById("btn-panic-top").addEventListener("click", togglePanic);
+document.getElementById("btn-panic-compact").addEventListener("click", togglePanic);
 
 document.getElementById("btn-refresh-pc").addEventListener("click", async () => {
   await api("/api/desktop/permissions").catch(() => {});
@@ -813,7 +1233,7 @@ document.getElementById("toggle-rec-enabled").addEventListener("change", (e) => 
   void updateRecordingEnabled(e.target.checked);
 });
 
-// Approval buttons inside Panel
+// Aprovação Camada 4 (banner do Passo 1 + faixa inline do Compacto)
 async function decideApproval(decision) {
   const id = snapshot?.desktop?.pendingApproval?.approvalId;
   if (!id) return;
@@ -824,8 +1244,11 @@ async function decideApproval(decision) {
 document.getElementById("btn-approve-lease").addEventListener("click", () => decideApproval("approved_lease"));
 document.getElementById("btn-approve-once").addEventListener("click", () => decideApproval("approved_once"));
 document.getElementById("btn-approve-deny").addEventListener("click", () => decideApproval("denied"));
+document.getElementById("c-approve-lease").addEventListener("click", () => decideApproval("approved_lease"));
+document.getElementById("c-approve-once").addEventListener("click", () => decideApproval("approved_once"));
+document.getElementById("c-approve-deny").addEventListener("click", () => decideApproval("denied"));
 
-// Delegated clicks for dynamic rows (Permissions, MCP Clients, Recordings)
+// Cliques delegados em linhas dinâmicas (Permissões, Clientes MCP, Gravações)
 document.body.addEventListener("click", async (e) => {
   const openPerm = e.target.closest("[data-open-perm]");
   if (openPerm) {
@@ -924,7 +1347,7 @@ document.body.addEventListener("click", async (e) => {
   }
 });
 
-// Chrome 1-click activation & advanced actions
+// Ativação do Chrome em 1 clique e ações avançadas
 document.getElementById("btn-auto-install-chrome").addEventListener("click", async () => {
   const selectEl = document.getElementById("select-chrome-harness");
   const bridgeId = selectEl?.value || "";
@@ -1025,7 +1448,7 @@ document.getElementById("btn-save-perms").addEventListener("click", async () => 
   }, 2000);
 });
 
-// WhatsApp actions
+// WhatsApp
 document.querySelectorAll(".mode-btn").forEach((b) => {
   b.addEventListener("click", () => {
     const mode = b.dataset.waMode;
@@ -1063,6 +1486,7 @@ document.querySelectorAll("[data-wa-allow-send]").forEach((btn) => {
         body: JSON.stringify({ allowSend }),
       });
       if (snapshot?.whatsapp) snapshot.whatsapp.allowSend = allowSend;
+      renderCompact();
       if (msgEl) {
         msgEl.style.color = "var(--emerald)";
         msgEl.textContent = allowSend ? "Modo atualizado: Ler e responder" : "Modo atualizado: Só ler mensagens";
@@ -1079,7 +1503,7 @@ document.querySelectorAll("[data-wa-allow-send]").forEach((btn) => {
   });
 });
 
-// Recordings actions
+// Gravações
 document.getElementById("btn-rec-finalize").addEventListener("click", async () => {
   await api("/api/recordings/finalize", { method: "POST", body: "{}" });
   await loadSnapshot();
@@ -1092,4 +1516,33 @@ document.getElementById("btn-rec-close-player").addEventListener("click", () => 
   v.removeAttribute("src");
 });
 
-void loadSnapshot().then(() => connectWs());
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+applyTheme(readThemePref());
+void invokeTauri("set_window_theme", { theme: readThemePref() });
+void initPlatformChrome();
+
+// Rede de segurança: nunca deixa a janela em branco se o serviço demorar
+const bootFallback = setTimeout(() => {
+  if (!windowMode) setWindowMode("setup");
+}, 1800);
+
+async function boot() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await loadSnapshot();
+      break;
+    } catch {
+      if (!windowMode && attempt === 0) setWindowMode("setup");
+      await new Promise((r) => setTimeout(r, Math.min(4000, 800 + attempt * 400)));
+    }
+  }
+  clearTimeout(bootFallback);
+  decideInitialMode();
+  connectWs();
+  connectPipWs();
+  void loadActions();
+}
+
+void boot();

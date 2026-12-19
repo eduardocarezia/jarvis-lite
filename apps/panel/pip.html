@@ -1,21 +1,73 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
   <title>Mini-TV Jarvis</title>
+  <script>
+    (function () {
+      var pref = "dark";
+      try {
+        var s = localStorage.getItem("jarvis.theme");
+        if (s === "light" || s === "system" || s === "dark") pref = s;
+      } catch (e) {}
+      var dark = true;
+      try { dark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
+      document.documentElement.setAttribute("data-theme", pref === "system" ? (dark ? "dark" : "light") : pref);
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #070B0E;
-      --surface: #0E1419;
-      --hairline: rgba(255, 255, 255, 0.1);
+    /* Mini-TV — Apple Liquid Glass (a janela já é um squircle 20px com vibrancy nativo) */
+    :root,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --tint: rgba(7, 11, 14, 0.34);
+      --tint-solid: rgba(7, 11, 14, 0.9);
+      --stage-bg: rgba(0, 0, 0, 0.28);
+      --glass: rgba(14, 20, 25, 0.56);
+      --glass-strong: rgba(14, 20, 25, 0.72);
+      --glass-rim: rgba(255, 255, 255, 0.10);
+      --specular: rgba(255, 255, 255, 0.18);
       --text: #F0F6FA;
-      --muted: #94A3B8;
+      --text-2: #A8B5C4;
+      --muted: #7C8A9C;
       --emerald: #4ADE80;
       --mint: #5EEAD4;
+      --cta: #4ADE80;
+      --cta-text: #070B0E;
       --amber: #FBBF24;
-      --danger: #F87171;
+      --red: #F87171;
+      --red-text: #FCA5A5;
+      --scrim: rgba(0, 0, 0, 0.42);
     }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --tint: rgba(248, 247, 244, 0.4);
+      --tint-solid: rgba(248, 247, 244, 0.94);
+      --stage-bg: rgba(15, 23, 42, 0.06);
+      --glass: rgba(255, 255, 255, 0.62);
+      --glass-strong: rgba(255, 255, 255, 0.8);
+      --glass-rim: rgba(15, 23, 42, 0.10);
+      --specular: rgba(255, 255, 255, 0.9);
+      --text: #070B0E;
+      --text-2: #475569;
+      --muted: #64748B;
+      --emerald: #047857;
+      --mint: #0F766E;
+      --cta: #047857;
+      --cta-text: #FFFFFF;
+      --amber: #B45309;
+      --red: #DC2626;
+      --red-text: #B91C1C;
+      --scrim: rgba(15, 23, 42, 0.16);
+    }
+    :root {
+      --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+      --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
       margin: 0;
@@ -24,366 +76,752 @@
       height: 100%;
       background: transparent;
       color: var(--text);
-      font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
       overflow: hidden;
-    }
-    .card {
-      width: 100%;
-      height: 100%;
-      background: rgba(7, 11, 14, 0.96);
-      border: 1px solid rgba(74, 222, 128, 0.35);
-      border-radius: 14px;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
-    }
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 11px;
-      background: var(--surface);
-      border-bottom: 1px solid var(--hairline);
-      -webkit-app-region: drag;
-      cursor: move;
-    }
-    .header-left {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-width: 0;
-    }
-    .brand-icon {
-      width: 18px;
-      height: 18px;
-      border-radius: 4px;
-      object-fit: contain;
-      flex-shrink: 0;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #64748B;
-      flex-shrink: 0;
-    }
-    .dot.live {
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
-    }
-    .dot.paused {
-      background: var(--amber);
-      box-shadow: 0 0 8px rgba(251, 191, 36, 0.72);
+      -webkit-font-smoothing: antialiased;
     }
     .hidden { display: none !important; }
-    .title {
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .header-btns {
-      display: flex;
-      gap: 5px;
-      -webkit-app-region: no-drag;
-    }
-    .icon-btn {
-      appearance: none;
-      border: 1px solid var(--hairline);
-      background: transparent;
-      color: var(--muted);
-      border-radius: 6px;
-      font-size: 11px;
-      padding: 3px 7px;
-      cursor: pointer;
-    }
-    .icon-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.25); }
 
-    .stage {
+    /* Casca: 100% × 100%, sem caixa opaca, só tint sutil + aro especular interno */
+    .pip-shell {
       position: relative;
-      flex: 1;
-      background: #040709;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      width: 100%;
+      height: 100%;
+      border-radius: 20px;
       overflow: hidden;
+      background: var(--tint);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        inset 0 0 0 1px var(--glass-rim);
+      isolation: isolate;
     }
+    html[data-vibrancy="false"] .pip-shell { background: var(--tint-solid); }
+
+    /* Palco edge-to-edge */
+    .stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      z-index: 0;
+    }
+    .stage.has-frame { background: var(--stage-bg); }
     .stage img {
       width: 100%;
       height: 100%;
       object-fit: contain;
       display: block;
     }
+
+    /* Standby: Orb do Jarvis respirando */
     .standby {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
       text-align: center;
-      padding: 16px;
-      color: var(--muted);
-      font-size: 12px;
+      padding: 44px 22px 64px;
+      pointer-events: none;
     }
     .standby strong {
-      display: block;
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
       color: var(--text);
+    }
+    .standby span {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-2);
+      max-width: 240px;
+    }
+    .orb {
+      position: relative;
+      width: 54px;
+      height: 54px;
+      display: grid;
+      place-items: center;
       margin-bottom: 4px;
     }
-
-    /* Animated Virtual Jarvis Cursor overlay inside PiP */
-    .j-cursor {
+    .orb::before {
+      content: "";
       position: absolute;
-      left: 50%;
-      top: 50%;
+      inset: -40%;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle, rgba(94, 234, 212, 0.55) 0%, transparent 48%),
+        conic-gradient(from 0deg, rgba(74, 222, 128, 0.45), rgba(94, 234, 212, 0.38), rgba(74, 222, 128, 0.45));
+      filter: blur(12px);
+      opacity: 0.6;
+      animation: orbBreath 3.2s ease-in-out infinite, orbSpin 10s linear infinite;
+    }
+    .orb img {
+      position: relative;
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+      object-fit: contain;
+      box-shadow: 0 0 0 1px var(--glass-rim), 0 8px 22px rgba(0, 0, 0, 0.3);
+    }
+    @keyframes orbBreath { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.08); } }
+    @keyframes orbSpin { to { rotate: 360deg; } }
+
+    /* Scrims suaves só quando há frame, para legibilidade do chrome flutuante */
+    .scrim {
+      position: absolute;
+      left: 0;
+      right: 0;
       pointer-events: none;
       opacity: 0;
-      transform: translate(-3px, -3px);
-      transition: left 0.2s cubic-bezier(0.22, 1, 0.36, 1), top 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+      transition: opacity 260ms ease;
+      z-index: 2;
+    }
+    .scrim-top { top: 0; height: 56px; background: linear-gradient(to bottom, var(--scrim), transparent); }
+    .scrim-bottom { bottom: 0; height: 76px; background: linear-gradient(to top, var(--scrim), transparent); }
+    .stage.has-frame ~ .scrim { opacity: 1; }
+
+    /* Material de vidro compartilhado */
+    .glass {
+      background: var(--glass);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      backdrop-filter: blur(20px) saturate(180%);
+      box-shadow:
+        inset 0 1px 0 var(--specular),
+        inset 0 0 0 1px var(--glass-rim),
+        0 6px 18px rgba(0, 0, 0, 0.22);
+    }
+
+    /* Faixa de arraste no topo (atrás dos controles) */
+    .drag-strip {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 40px;
+      z-index: 3;
+      -webkit-app-region: drag;
+      app-region: drag;
+      cursor: grab;
+    }
+
+    .float {
+      position: absolute;
+      z-index: 8;
+      opacity: 0.78;
+      transition: opacity 200ms ease, transform 200ms var(--ease-spring);
+    }
+    body:hover .float { opacity: 1; }
+
+    /* Topo esquerdo: pílula de origem */
+    .float-tl {
+      top: 9px;
+      left: 9px;
+      height: 26px;
+      max-width: calc(100% - 96px);
+      padding: 0 10px 0 5px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      -webkit-app-region: drag;
+      app-region: drag;
+      cursor: grab;
+    }
+    .float-tl img {
+      width: 17px;
+      height: 17px;
+      border-radius: 5px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .src-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+      transition: background 200ms ease, box-shadow 200ms ease;
+    }
+    .pip-shell[data-state="live"] .src-dot {
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    .pip-shell[data-state="paused"] .src-dot { background: var(--amber); }
+    .pip-shell[data-state="approval"] .src-dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .src-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: -0.005em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Topo direito: botões circulares de vidro */
+    .float-tr {
+      top: 9px;
+      right: 9px;
+      display: flex;
+      gap: 6px;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .circle-btn {
+      appearance: none;
+      border: none;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      cursor: pointer;
+      padding: 0;
+      transition: transform 100ms ease-out, background 140ms ease;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .circle-btn:hover { background: var(--glass-strong); }
+    .circle-btn svg {
+      width: 12px;
+      height: 12px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    button:active:not(:disabled) { transform: scale(0.94); }
+
+    /* ---------- Dock inferior: LabelPill ↔ ConfirmPill (morph em mola) ---------- */
+    .dock {
+      position: absolute;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      z-index: 9;
+      border-radius: 999px;
+      overflow: hidden;
+      width: 220px;
+      height: 36px;
+      transition:
+        width 420ms var(--ease-spring),
+        height 420ms var(--ease-spring),
+        border-radius 420ms var(--ease-spring),
+        background 240ms ease;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .dock[data-mode="confirm"] {
+      border-radius: 18px;
+      background: var(--glass-strong);
+    }
+    .layer {
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      transition: opacity 220ms ease, filter 260ms ease, transform 420ms var(--ease-spring);
+    }
+    .dock[data-mode="label"] .layer-confirm,
+    .dock[data-mode="confirm"] .layer-label {
+      opacity: 0;
+      filter: blur(4px);
+      pointer-events: none;
+    }
+    .dock[data-mode="label"] .layer-confirm { transform: translateX(-50%) scale(0.96); }
+    .dock[data-mode="confirm"] .layer-label { transform: translateX(-50%) scale(0.92); }
+
+    .layer-label {
+      height: 36px;
+      width: max-content;
+      max-width: calc(100vw - 20px);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 4px 0 13px;
+      white-space: nowrap;
+    }
+    .state-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .pip-shell[data-state="live"] .state-dot {
+      background: var(--emerald);
+      box-shadow: 0 0 9px var(--emerald);
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    .pip-shell[data-state="paused"] .state-dot { background: var(--amber); }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.3); opacity: 0.7; }
+    }
+    .step-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: calc(100vw - 132px);
+    }
+    .pip-shell[data-state="live"] .step-label {
+      background: linear-gradient(100deg, var(--text) 0%, var(--text) 38%, var(--mint) 50%, var(--text) 62%, var(--text) 100%);
+      background-size: 260% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: shimmer 2.6s linear infinite;
+    }
+    @keyframes shimmer {
+      from { background-position: 100% 0; }
+      to { background-position: -160% 0; }
+    }
+    .cap-btn {
+      appearance: none;
+      border: none;
+      height: 28px;
+      padding: 0 12px 0 10px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 100ms ease-out, background 140ms ease, color 140ms ease;
+    }
+    .cap-btn .glyph-stop {
+      width: 7px;
+      height: 7px;
+      border-radius: 1.5px;
+      background: currentColor;
+    }
+    .cap-btn .glyph-play {
+      width: 0;
+      height: 0;
+      border-left: 7px solid currentColor;
+      border-top: 4.5px solid transparent;
+      border-bottom: 4.5px solid transparent;
+    }
+    .cap-stop {
+      background: rgba(248, 113, 113, 0.16);
+      color: var(--red-text);
+      box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.32);
+    }
+    .cap-stop:hover { background: #F87171; color: #070B0E; }
+    .cap-start {
+      background: var(--cta);
+      color: var(--cta-text);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    }
+    .cap-start:hover { filter: brightness(1.06); }
+
+    .layer-confirm {
+      width: min(360px, calc(100vw - 20px));
+      padding: 11px 11px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .confirm-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ring-wrap {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+    }
+    .ring { width: 32px; height: 32px; transform: rotate(-90deg); }
+    .ring circle { fill: none; stroke-width: 3; }
+    .ring-track { stroke: var(--glass-rim); }
+    .ring-prog {
+      stroke: var(--emerald);
+      stroke-linecap: round;
+      stroke-dasharray: 81.68;
+      stroke-dashoffset: 0;
+      transition: stroke-dashoffset 260ms linear, stroke 300ms ease;
+    }
+    .ring-prog.low { stroke: var(--amber); }
+    .ring-secs {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .confirm-copy { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .confirm-copy strong { font-size: 12px; font-weight: 600; color: var(--text); }
+    .confirm-copy span {
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--text-2);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .confirm-btns {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr 1fr;
+      gap: 6px;
+    }
+    .pill-btn {
+      appearance: none;
+      border: none;
+      height: 28px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 100ms ease-out, background 140ms ease, filter 140ms ease;
+    }
+    .pill-once {
+      background: var(--glass);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--glass-rim), inset 0 1px 0 var(--specular);
+    }
+    .pill-once:hover { background: var(--glass-strong); }
+    .pill-approve { background: var(--cta); color: var(--cta-text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+    .pill-approve:hover { filter: brightness(1.06); }
+    .pill-deny {
+      background: rgba(248, 113, 113, 0.14);
+      color: var(--red-text);
+      box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.3);
+    }
+    .pill-deny:hover { background: #F87171; color: #070B0E; }
+
+    /* ---------- Cursor do Jarvis (voo Bézier em rAF) ---------- */
+    .trail-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .trail-dot {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 5px;
+      height: 5px;
+      margin: -2.5px 0 0 -2.5px;
+      border-radius: 50%;
+      background: rgba(74, 222, 128, 0.55);
+      box-shadow: 0 0 6px rgba(94, 234, 212, 0.55);
+      animation: trailFade 300ms ease-out forwards;
+      pointer-events: none;
+    }
+    @keyframes trailFade {
+      from { opacity: 0.9; scale: 1; }
+      to { opacity: 0; scale: 0.3; }
+    }
+    .j-cursor {
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+      opacity: 0;
+      transform: translate3d(-100px, -100px, 0);
+      transition: opacity 160ms ease;
       display: flex;
       align-items: flex-start;
-      filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.85));
       z-index: 7;
+      will-change: transform;
     }
     .j-cursor.visible { opacity: 1; }
-    .j-cursor.clicking svg { transform: scale(0.76); }
-    .j-cursor svg { width: 22px; height: 22px; transition: transform 0.11s ease; flex-shrink: 0; }
+    .j-arrow {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      transform-origin: 3px 3px;
+      filter: drop-shadow(0 0 7px rgba(74, 222, 128, 0.75)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.35));
+    }
+    .j-arrow svg {
+      width: 22px;
+      height: 22px;
+      display: block;
+      transform-origin: 3px 3px;
+      transition: transform 110ms ease-out;
+    }
+    .j-cursor.clicking .j-arrow svg { transform: scale(0.76); }
+    .j-tag {
+      margin-left: 2px;
+      margin-top: 13px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(7, 11, 14, 0.6);
+      -webkit-backdrop-filter: blur(14px) saturate(180%);
+      backdrop-filter: blur(14px) saturate(180%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(0, 0, 0, 0.25);
+      color: #5EEAD4;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      max-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .j-cursor.flip-left .j-tag {
       position: absolute;
-      right: 24px;
+      right: 22px;
       margin-left: 0;
     }
     .j-cursor.flip-up .j-tag {
       position: absolute;
-      bottom: 24px;
-      left: 16px;
+      bottom: 22px;
+      left: 14px;
       margin-top: 0;
       margin-left: 0;
     }
     .j-cursor.flip-left.flip-up .j-tag {
       left: auto;
-      right: 24px;
-      bottom: 24px;
-    }
-    .j-tag {
-      margin-left: 3px;
-      margin-top: 12px;
-      padding: 2px 6px;
-      border-radius: 5px;
-      background: rgba(7, 11, 14, 0.94);
-      border: 1px solid var(--emerald);
-      color: var(--mint);
-      font-family: "Geist Mono", ui-monospace, monospace;
-      font-size: 9.5px;
-      font-weight: 600;
-      white-space: nowrap;
-      max-width: 150px;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      right: 22px;
+      bottom: 22px;
     }
     .ripple {
       position: absolute;
       width: 26px;
       height: 26px;
       border-radius: 50%;
-      border: 2px solid var(--emerald);
-      background: rgba(74, 222, 128, 0.28);
+      border: 2px solid rgba(74, 222, 128, 0.95);
+      background: rgba(74, 222, 128, 0.22);
       transform: translate(-50%, -50%) scale(0.2);
-      animation: pipRipple 0.52s ease-out forwards;
+      animation: pipRipple 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
       pointer-events: none;
       z-index: 6;
+    }
+    .ripple.ring2 {
+      background: transparent;
+      border-color: rgba(94, 234, 212, 0.8);
+      border-width: 1.5px;
+      animation-delay: 90ms;
+      animation-duration: 640ms;
+      opacity: 0;
     }
     @keyframes pipRipple {
       0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0.95; }
       100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
     }
 
-    .step-overlay {
-      position: absolute;
-      left: 8px;
-      right: 8px;
-      bottom: 8px;
-      padding: 5px 9px;
-      border-radius: 7px;
-      background: rgba(7, 11, 14, 0.86);
-      border: 1px solid var(--hairline);
-      font-family: "Geist Mono", ui-monospace, monospace;
-      font-size: 10.5px;
-      color: var(--mint);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      pointer-events: none;
-      z-index: 4;
+    @media (prefers-reduced-transparency: reduce) {
+      .pip-shell { background: var(--tint-solid); }
+      .glass, .j-tag, .dock[data-mode="confirm"] {
+        background: var(--glass-strong);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
     }
-
-    /* Layer 4 1-Click Approval Banner (Item 2) */
-    .approval-box {
-      padding: 10px 11px;
-      background: rgba(251, 191, 36, 0.11);
-      border-top: 1px solid rgba(251, 191, 36, 0.45);
-      display: none;
-      flex-direction: column;
-      gap: 7px;
+    @media (prefers-reduced-motion: reduce) {
+      .orb::before, .src-dot, .state-dot, .step-label { animation: none !important; }
+      .pip-shell[data-state="live"] .step-label { color: var(--text); background: none; }
+      .dock, .layer { transition: opacity 180ms ease !important; }
+      .ripple { animation: rippleFade 320ms ease forwards; transform: translate(-50%, -50%) scale(1.6); }
+      .ripple.ring2 { display: none; }
+      button:active:not(:disabled) { transform: none; }
     }
-    .approval-box.visible { display: flex; }
-    .approval-text { font-size: 11.5px; color: #FDE68A; line-height: 1.35; }
-    .approval-btns { display: flex; gap: 6px; }
-    .btn-approve {
-      flex: 1;
-      border: none;
-      border-radius: 7px;
-      background: var(--emerald);
-      color: #070B0E;
-      font-weight: 600;
-      font-size: 11.5px;
-      padding: 6px 8px;
-      cursor: pointer;
-    }
-    .btn-once {
-      border: 1px solid var(--hairline);
-      border-radius: 7px;
-      background: var(--surface);
-      color: var(--text);
-      font-size: 11px;
-      padding: 6px 8px;
-      cursor: pointer;
-    }
-    .btn-deny {
-      border: 1px solid rgba(248, 113, 113, 0.45);
-      border-radius: 7px;
-      background: rgba(248, 113, 113, 0.14);
-      color: var(--danger);
-      font-size: 11px;
-      padding: 6px 8px;
-      cursor: pointer;
-    }
-
-    .footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 11px;
-      background: var(--surface);
-      border-top: 1px solid var(--hairline);
-    }
-    .btn-panic {
-      border: 1px solid rgba(248, 113, 113, 0.5);
-      background: rgba(248, 113, 113, 0.16);
-      color: var(--danger);
-      border-radius: 7px;
-      padding: 5px 11px;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-panic:hover { background: var(--danger); color: #070B0E; }
-    .btn-resume {
-      border: none;
-      background: var(--emerald);
-      color: #070B0E;
-      border-radius: 7px;
-      padding: 5px 13px;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: filter 0.14s ease;
-    }
-    .btn-resume:hover { filter: brightness(1.08); }
-    .btn-panel {
-      border: 1px solid var(--hairline);
-      background: transparent;
-      color: var(--text);
-      border-radius: 7px;
-      padding: 5px 10px;
-      font-size: 11.5px;
-      cursor: pointer;
-    }
+    @keyframes rippleFade { from { opacity: 0.8; } to { opacity: 0; } }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="header" data-tauri-drag-region>
-      <div class="header-left">
-        <img class="brand-icon" src="/assets/app-icon.png" alt="Jarvis" />
-        <span id="dot" class="dot"></span>
-        <span id="title" class="title">Mini-TV Jarvis</span>
-      </div>
-      <div class="header-btns">
-        <button id="btn-panel" class="icon-btn" type="button">Painel</button>
-        <button id="btn-close" class="icon-btn" type="button" title="Fechar Mini-TV">✕</button>
-      </div>
-    </div>
-
+  <div id="shell" class="pip-shell" data-state="idle">
     <div id="stage" class="stage">
       <img id="frame" style="display:none" alt="Tela controlada pelo Jarvis" />
       <div id="standby" class="standby">
+        <div class="orb" aria-hidden="true"><img src="/assets/app-icon.png" alt="" /></div>
         <strong>Mini-TV pronta</strong>
-        Assim que sua IA operar um app ou aba, o cursor do Jarvis aparece aqui ao vivo sem atrapalhar seu trabalho.
+        <span>Quando sua IA operar um app ou aba, o cursor do Jarvis aparece aqui ao vivo.</span>
       </div>
+      <div id="trail" class="trail-layer"></div>
       <div id="cursor" class="j-cursor">
-        <svg viewBox="0 0 28 28" fill="none">
-          <path d="M4 3L23.5 11.8L14.8 14.8L11.4 24L4 3Z" fill="#4ADE80" stroke="#070B0E" stroke-width="2" stroke-linejoin="round"/>
-        </svg>
+        <div id="cursor-arrow" class="j-arrow">
+          <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M4 3L23.5 11.8L14.8 14.8L11.4 24L4 3Z" fill="#4ADE80" stroke="#070B0E" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </div>
         <span id="cursor-tag" class="j-tag">Jarvis</span>
       </div>
-      <div id="step" class="step-overlay">Pronto · aguardando ação da IA</div>
     </div>
 
-    <div id="approval-box" class="approval-box">
-      <div id="approval-text" class="approval-text"></div>
-      <div class="approval-btns">
-        <button id="btn-approve-lease" class="btn-approve" type="button">Aprovar neste app (15m)</button>
-        <button id="btn-approve-once" class="btn-once" type="button">Só 1x</button>
-        <button id="btn-deny" class="btn-deny" type="button">Recusar</button>
+    <div class="scrim scrim-top" aria-hidden="true"></div>
+    <div class="scrim scrim-bottom" aria-hidden="true"></div>
+
+    <div class="drag-strip" data-tauri-drag-region></div>
+
+    <div class="float float-tl glass" data-tauri-drag-region>
+      <img src="/assets/app-icon.png" alt="Jarvis" data-tauri-drag-region />
+      <span id="dot" class="src-dot" data-tauri-drag-region></span>
+      <span id="title" class="src-title" data-tauri-drag-region>Mini-TV</span>
+    </div>
+
+    <div class="float float-tr">
+      <button id="btn-panel" class="circle-btn glass" type="button" title="Abrir Painel do Jarvis" aria-label="Abrir Painel">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1.5" width="10" height="9" rx="2" /><path d="M4.3 1.5v9" /></svg>
+      </button>
+      <button id="btn-close" class="circle-btn glass" type="button" title="Fechar Mini-TV" aria-label="Fechar Mini-TV">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg>
+      </button>
+    </div>
+
+    <div id="dock" class="dock glass" data-mode="label" role="status" aria-live="polite">
+      <div id="layer-label" class="layer layer-label">
+        <span class="state-dot" aria-hidden="true"></span>
+        <span id="step" class="step-label">Pronto · aguardando a IA</span>
+        <button id="btn-panic" class="cap-btn cap-stop" type="button" title="Parar todas as automações agora">
+          <span class="glyph-stop" aria-hidden="true"></span>Parar
+        </button>
+        <button id="btn-resume" class="cap-btn cap-start hidden" type="button" title="Retomar as automações do Jarvis">
+          <span class="glyph-play" aria-hidden="true"></span>Iniciar
+        </button>
       </div>
-    </div>
 
-    <div class="footer">
-      <button id="btn-open-main" class="btn-panel" type="button">Abrir Painel</button>
-      <button id="btn-resume" class="btn-resume hidden" type="button">Iniciar</button>
-      <button id="btn-panic" class="btn-panic" type="button">Parar Tudo</button>
+      <div id="layer-confirm" class="layer layer-confirm" role="alertdialog" aria-label="Confirmação da Camada 4">
+        <div class="confirm-head">
+          <div class="ring-wrap" aria-hidden="true">
+            <svg class="ring" viewBox="0 0 32 32">
+              <circle class="ring-track" cx="16" cy="16" r="13" />
+              <circle id="ring-prog" class="ring-prog" cx="16" cy="16" r="13" />
+            </svg>
+            <span id="ring-secs" class="ring-secs">--</span>
+          </div>
+          <div class="confirm-copy">
+            <strong id="approval-title">Autorizar ação?</strong>
+            <span id="approval-text"></span>
+          </div>
+        </div>
+        <div class="confirm-btns">
+          <button id="btn-approve-once" class="pill-btn pill-once" type="button">Só 1x</button>
+          <button id="btn-approve-lease" class="pill-btn pill-approve" type="button">Aprovar 15m</button>
+          <button id="btn-deny" class="pill-btn pill-deny" type="button">Recusar</button>
+        </div>
+      </div>
     </div>
   </div>
 
   <script>
+    const shellEl = document.getElementById("shell");
     const dotEl = document.getElementById("dot");
     const titleEl = document.getElementById("title");
     const stageEl = document.getElementById("stage");
     const frameEl = document.getElementById("frame");
     const standbyEl = document.getElementById("standby");
+    const trailEl = document.getElementById("trail");
     const cursorEl = document.getElementById("cursor");
+    const cursorArrowEl = document.getElementById("cursor-arrow");
     const cursorTagEl = document.getElementById("cursor-tag");
     const stepEl = document.getElementById("step");
-    const approvalBox = document.getElementById("approval-box");
+    const dockEl = document.getElementById("dock");
+    const layerLabel = document.getElementById("layer-label");
+    const layerConfirm = document.getElementById("layer-confirm");
+    const approvalTitle = document.getElementById("approval-title");
     const approvalText = document.getElementById("approval-text");
+    const ringProg = document.getElementById("ring-prog");
+    const ringSecs = document.getElementById("ring-secs");
     const btnPanic = document.getElementById("btn-panic");
     const btnResume = document.getElementById("btn-resume");
-    let currentApprovalId = null;
-    let isPaused = false;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const RING_C = 2 * Math.PI * 13;
 
-    function applyPausedUi(paused, active = false, stepLabel) {
-      isPaused = Boolean(paused);
-      btnResume.classList.toggle("hidden", !isPaused);
-      btnPanic.classList.toggle("hidden", isPaused);
-      dotEl.classList.toggle("paused", isPaused);
-      dotEl.classList.toggle("live", !isPaused && Boolean(active));
-      if (isPaused) {
-        stepEl.textContent = "Pausado · clique em Iniciar para retomar";
-      } else if (stepLabel) {
-        stepEl.textContent = stepLabel;
-      } else {
-        stepEl.textContent = "Pronto · aguardando ação da IA";
-      }
+    let currentApprovalId = null;
+    let currentApproval = null;
+    let approvalTimer = null;
+    let isPaused = false;
+    let isActive = false;
+
+    // ---------- Tema sincronizado com o Painel ----------
+    function applyThemeFromStorage() {
+      let pref = "dark";
+      try {
+        const s = localStorage.getItem("jarvis.theme");
+        if (s === "light" || s === "system" || s === "dark") pref = s;
+      } catch {}
+      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.setAttribute("data-theme", pref === "system" ? (dark ? "dark" : "light") : pref);
     }
+    window.addEventListener("storage", (e) => { if (e.key === "jarvis.theme") applyThemeFromStorage(); });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyThemeFromStorage);
+    window.addEventListener("focus", applyThemeFromStorage);
+    try {
+      const ch = new BroadcastChannel("jarvis-theme");
+      ch.onmessage = () => applyThemeFromStorage();
+    } catch {}
 
     function invokeTauri(cmd, args = {}) {
       const inv = window.__TAURI__?.core?.invoke;
-      if (inv) return inv(cmd, args).catch(() => {});
-      return Promise.resolve();
+      if (inv) return inv(cmd, args).catch(() => null);
+      return Promise.resolve(null);
+    }
+
+    invokeTauri("get_platform_chrome").then((res) => {
+      const vib = Boolean(res && res.vibrancy);
+      document.documentElement.setAttribute("data-vibrancy", vib ? "true" : "false");
+    });
+
+    // ---------- Estado / LabelPill ----------
+    function refreshShellState() {
+      shellEl.dataset.state = currentApprovalId ? "approval" : isPaused ? "paused" : isActive ? "live" : "idle";
+    }
+
+    function setStepText(text) {
+      if (stepEl.textContent !== text) {
+        stepEl.textContent = text;
+        layoutDock();
+      }
+    }
+
+    function applyPausedUi(paused, active = false, stepLabel) {
+      isPaused = Boolean(paused);
+      isActive = !isPaused && Boolean(active);
+      btnResume.classList.toggle("hidden", !isPaused);
+      btnPanic.classList.toggle("hidden", isPaused);
+      if (isPaused) {
+        setStepText("Pausado · toque em Iniciar");
+      } else if (stepLabel) {
+        setStepText(stepLabel);
+      } else {
+        setStepText("Pronto · aguardando a IA");
+      }
+      refreshShellState();
+      layoutDock();
+    }
+
+    // Morph do dock: mede a camada ativa e anima largura/altura em mola
+    function layoutDock() {
+      const layer = dockEl.dataset.mode === "confirm" ? layerConfirm : layerLabel;
+      const w = Math.ceil(layer.offsetWidth);
+      const h = Math.ceil(layer.offsetHeight);
+      if (w > 0) dockEl.style.width = `${w}px`;
+      if (h > 0) dockEl.style.height = `${h}px`;
+    }
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => layoutDock());
+      ro.observe(layerLabel);
+      ro.observe(layerConfirm);
+    }
+
+    function setDockMode(mode) {
+      if (dockEl.dataset.mode === mode) return;
+      dockEl.dataset.mode = mode;
+      layoutDock();
     }
 
     document.getElementById("btn-close").addEventListener("click", () => invokeTauri("hide_pip_window"));
     document.getElementById("btn-panel").addEventListener("click", () => invokeTauri("show_main_window"));
-    document.getElementById("btn-open-main").addEventListener("click", () => invokeTauri("show_main_window"));
 
     btnPanic.addEventListener("click", async () => {
       applyPausedUi(true, false);
@@ -395,7 +833,7 @@
     });
 
     btnResume.addEventListener("click", async () => {
-      applyPausedUi(false, false, "Pronto · aguardando ação da IA");
+      applyPausedUi(false, false, "Pronto · aguardando a IA");
       await fetch("/api/resume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -403,30 +841,77 @@
       }).catch(() => {});
     });
 
+    // ---------- ConfirmPill (Camada 4) com anel regressivo ----------
+    function tickApprovalRing() {
+      if (!currentApproval) return;
+      const created = Number(currentApproval.createdAt) || 0;
+      const expires = Number(currentApproval.expiresAt) || 0;
+      if (!expires) {
+        ringProg.style.strokeDashoffset = "0";
+        ringSecs.textContent = "--";
+        return;
+      }
+      const total = Math.max(1, expires - (created || expires - 60000));
+      const left = Math.max(0, expires - Date.now());
+      const frac = Math.min(1, left / total);
+      ringProg.style.strokeDasharray = String(RING_C);
+      ringProg.style.strokeDashoffset = String(RING_C * (1 - frac));
+      ringProg.classList.toggle("low", frac < 0.3);
+      ringSecs.textContent = String(Math.ceil(left / 1000));
+    }
+
+    function showApproval(pa) {
+      const isNew = currentApprovalId !== pa.approvalId;
+      currentApprovalId = pa.approvalId;
+      currentApproval = pa;
+      approvalTitle.textContent = pa.appName ? `Autorizar ação · ${pa.appName}` : "Autorizar ação?";
+      approvalText.textContent = pa.reason || pa.actionSummary || `Autorizar clique em ${pa.appName}?`;
+      setDockMode("confirm");
+      refreshShellState();
+      tickApprovalRing();
+      if (!approvalTimer) approvalTimer = setInterval(tickApprovalRing, 250);
+      if (isNew) layoutDock();
+    }
+
+    function hideApproval() {
+      currentApprovalId = null;
+      currentApproval = null;
+      if (approvalTimer) {
+        clearInterval(approvalTimer);
+        approvalTimer = null;
+      }
+      setDockMode("label");
+      refreshShellState();
+    }
+
     async function sendDecision(decision) {
       if (!currentApprovalId) return;
-      // On Windows, let desktop helper take foreground safely right after user click!
+      const approvalId = currentApprovalId;
+      // No Windows, libera o helper a assumir o foreground logo após o clique do usuário
       await invokeTauri("allow_desktop_foreground");
       await fetch("/api/desktop/approval", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvalId: currentApprovalId, decision }),
+        body: JSON.stringify({ approvalId, decision }),
       }).catch(() => {});
-      approvalBox.classList.remove("visible");
-      currentApprovalId = null;
+      hideApproval();
     }
 
     document.getElementById("btn-approve-lease").addEventListener("click", () => sendDecision("approved_lease"));
     document.getElementById("btn-approve-once").addEventListener("click", () => sendDecision("approved_once"));
     document.getElementById("btn-deny").addEventListener("click", () => sendDecision("denied"));
 
+    // ---------- Cursor: física de voo em arco Bézier ----------
     function spawnRipple(leftPct, topPct) {
-      const r = document.createElement("div");
-      r.className = "ripple";
-      r.style.left = `${leftPct}%`;
-      r.style.top = `${topPct}%`;
-      stageEl.appendChild(r);
-      setTimeout(() => r.remove(), 560);
+      const rings = reduceMotion.matches ? ["ripple"] : ["ripple", "ripple ring2"];
+      for (const cls of rings) {
+        const r = document.createElement("div");
+        r.className = cls;
+        r.style.left = `${leftPct}%`;
+        r.style.top = `${topPct}%`;
+        stageEl.appendChild(r);
+        setTimeout(() => r.remove(), 760);
+      }
     }
 
     function formatCursorTag(label) {
@@ -441,6 +926,7 @@
     let lastFrameDims = { width: 0, height: 0 };
     let lastCursorState = null;
 
+    // Mapeamento preciso contra object-fit: contain (letterboxing)
     function mapNormToStagePct(xNorm, yNorm) {
       const nx = Math.max(0, Math.min(1, typeof xNorm === "number" ? xNorm : 0.5));
       const ny = Math.max(0, Math.min(1, typeof yNorm === "number" ? yNorm : 0.5));
@@ -468,31 +954,163 @@
       };
     }
 
-    function positionPipCursor(xNorm, yNorm, label) {
-      const { xPct, yPct } = mapNormToStagePct(xNorm, yNorm);
-      cursorEl.style.left = `${xPct}%`;
-      cursorEl.style.top = `${yPct}%`;
+    // Posição apresentada (px) — todo voo novo parte daqui (interrompível)
+    const flight = {
+      x: null,
+      y: null,
+      tilt: 0,
+      raf: 0,
+      from: null,
+      ctrl: null,
+      to: null,
+      start: 0,
+      dur: 0,
+      lastTrailAt: 0,
+      trailCount: 0,
+      onLand: null,
+    };
+
+    function renderCursorAt(x, y, tilt) {
+      cursorEl.style.transform = `translate3d(${(x - 3).toFixed(2)}px, ${(y - 3).toFixed(2)}px, 0)`;
+      cursorArrowEl.style.transform = tilt ? `rotate(${tilt.toFixed(2)}deg)` : "";
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function spawnTrailDot(x, y) {
+      const d = document.createElement("div");
+      d.className = "trail-dot";
+      d.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      trailEl.appendChild(d);
+      setTimeout(() => d.remove(), 320);
+      while (trailEl.childElementCount > 10) trailEl.firstElementChild?.remove();
+    }
+
+    function stepFlight(now) {
+      const f = flight;
+      const raw = Math.min(1, (now - f.start) / f.dur);
+      const t = easeInOutCubic(raw);
+      const mt = 1 - t;
+      const x = mt * mt * f.from.x + 2 * mt * t * f.ctrl.x + t * t * f.to.x;
+      const y = mt * mt * f.from.y + 2 * mt * t * f.ctrl.y + t * t * f.to.y;
+      // Tangente da curva → inclinação lateral (±26°), máxima no meio do voo e zero no pouso
+      const dx = 2 * mt * (f.ctrl.x - f.from.x) + 2 * t * (f.to.x - f.ctrl.x);
+      const dy = 2 * mt * (f.ctrl.y - f.from.y) + 2 * t * (f.to.y - f.ctrl.y);
+      const lean = dx / (Math.abs(dx) + Math.abs(dy) + 1e-6);
+      const tilt = Math.max(-26, Math.min(26, lean * 26 * Math.sin(Math.PI * raw)));
+      f.x = x;
+      f.y = y;
+      f.tilt = tilt;
+      renderCursorAt(x, y, tilt);
+
+      if (f.trailCount < 8 && now - f.lastTrailAt > Math.max(28, f.dur / 9)) {
+        f.lastTrailAt = now;
+        f.trailCount++;
+        spawnTrailDot(x, y);
+      }
+
+      if (raw < 1) {
+        f.raf = requestAnimationFrame(stepFlight);
+      } else {
+        f.raf = 0;
+        f.tilt = 0;
+        renderCursorAt(f.to.x, f.to.y, 0);
+        const land = f.onLand;
+        f.onLand = null;
+        if (land) land();
+      }
+    }
+
+    function flyCursorTo(tx, ty, onLand) {
+      const f = flight;
+      if (f.raf) cancelAnimationFrame(f.raf);
+      f.raf = 0;
+      const hidden = !cursorEl.classList.contains("visible");
+      if (f.x === null || hidden || reduceMotion.matches) {
+        f.x = tx;
+        f.y = ty;
+        f.tilt = 0;
+        renderCursorAt(tx, ty, 0);
+        if (onLand) onLand();
+        return;
+      }
+      const sx = f.x;
+      const sy = f.y;
+      const dist = Math.hypot(tx - sx, ty - sy);
+      if (dist < 2) {
+        f.x = tx;
+        f.y = ty;
+        renderCursorAt(tx, ty, 0);
+        if (onLand) onLand();
+        return;
+      }
+      const lift = Math.min(80, dist * 0.3);
+      f.from = { x: sx, y: sy };
+      f.to = { x: tx, y: ty };
+      f.ctrl = { x: (sx + tx) / 2, y: Math.max(4, Math.min(sy, ty) - lift) };
+      f.dur = Math.max(240, Math.min(620, 180 + dist * 0.45));
+      f.start = performance.now();
+      f.lastTrailAt = 0;
+      f.trailCount = 0;
+      f.onLand = onLand || null;
+      f.raf = requestAnimationFrame(stepFlight);
+    }
+
+    function pctToPx(xPct, yPct) {
+      return {
+        x: (xPct / 100) * (stageEl.clientWidth || 0),
+        y: (yPct / 100) * (stageEl.clientHeight || 0),
+      };
+    }
+
+    function applyCursorTagFlip(xPct, yPct, label) {
       cursorEl.classList.toggle("flip-left", xPct > 65);
       cursorEl.classList.toggle("flip-up", yPct > 74);
       cursorTagEl.textContent = formatCursorTag(label);
+    }
+
+    // Reposiciona sem voo (resize / novo frame com outra proporção)
+    function positionPipCursor(xNorm, yNorm, label) {
+      const { xPct, yPct } = mapNormToStagePct(xNorm, yNorm);
+      const p = pctToPx(xPct, yPct);
+      if (flight.raf) {
+        cancelAnimationFrame(flight.raf);
+        flight.raf = 0;
+        const land = flight.onLand;
+        flight.onLand = null;
+        if (land) setTimeout(land, 0);
+      }
+      flight.x = p.x;
+      flight.y = p.y;
+      flight.tilt = 0;
+      renderCursorAt(p.x, p.y, 0);
+      applyCursorTagFlip(xPct, yPct, label);
       cursorEl.classList.add("visible");
       return { xPct, yPct };
     }
 
     function updatePipCursor(xNorm, yNorm, label, isClick) {
       lastCursorState = { xNorm, yNorm, label };
-      const { xPct, yPct } = positionPipCursor(xNorm, yNorm, label);
+      const { xPct, yPct } = mapNormToStagePct(xNorm, yNorm);
       const key = `${Math.round(xPct)}:${Math.round(yPct)}:${Boolean(isClick)}:${label || ""}`;
       const now = Date.now();
       const isDup = key === lastCursorEventKey && now - lastCursorEventAt < 140;
       lastCursorEventKey = key;
       lastCursorEventAt = now;
 
-      if (isClick && !isDup) {
-        cursorEl.classList.add("clicking");
-        spawnRipple(xPct, yPct);
-        setTimeout(() => cursorEl.classList.remove("clicking"), 170);
-      }
+      applyCursorTagFlip(xPct, yPct, label);
+      const p = pctToPx(xPct, yPct);
+      const wasHidden = !cursorEl.classList.contains("visible");
+      flyCursorTo(p.x, p.y, isClick && !isDup
+        ? () => {
+            cursorEl.classList.add("clicking");
+            spawnRipple(xPct, yPct);
+            setTimeout(() => cursorEl.classList.remove("clicking"), 170);
+          }
+        : null);
+      if (wasHidden) cursorEl.classList.add("visible");
     }
 
     frameEl.addEventListener("load", () => {
@@ -501,6 +1119,7 @@
       }
     });
     window.addEventListener("resize", () => {
+      layoutDock();
       if (lastCursorState) {
         positionPipCursor(lastCursorState.xNorm, lastCursorState.yNorm, lastCursorState.label);
       }
@@ -513,29 +1132,27 @@
         try {
           const msg = JSON.parse(String(ev.data));
           if (msg.type === "pip_status") {
-            titleEl.textContent = msg.appName ? `Mini-TV · ${msg.appName}` : "Mini-TV Jarvis";
+            titleEl.textContent = msg.appName ? msg.appName : "Mini-TV";
             applyPausedUi(Boolean(msg.paused), Boolean(msg.active), msg.stepLabel);
             if (msg.pendingApproval) {
-              currentApprovalId = msg.pendingApproval.approvalId;
-              approvalText.textContent = msg.pendingApproval.reason || `Autorizar clique em ${msg.pendingApproval.appName}?`;
-              approvalBox.classList.add("visible");
-            } else {
-              currentApprovalId = null;
-              approvalBox.classList.remove("visible");
+              showApproval(msg.pendingApproval);
+            } else if (currentApprovalId) {
+              hideApproval();
             }
           } else if (msg.type === "pip_frame") {
             if (!isPaused) {
-              dotEl.classList.remove("paused");
-              dotEl.classList.add("live");
+              isActive = true;
+              refreshShellState();
             }
-            titleEl.textContent = `Mini-TV · ${msg.appName}`;
-            stepEl.textContent = isPaused ? "Pausado · clique em Iniciar para retomar" : (msg.stepLabel || msg.windowTitle);
+            titleEl.textContent = msg.appName || "Mini-TV";
+            setStepText(isPaused ? "Pausado · toque em Iniciar" : (msg.stepLabel || msg.windowTitle || "Jarvis ao vivo"));
             if (typeof msg.width === "number" && msg.width > 0 && typeof msg.height === "number" && msg.height > 0) {
               lastFrameDims = { width: msg.width, height: msg.height };
             }
             frameEl.src = `data:${msg.mimeType};base64,${msg.dataBase64}`;
             frameEl.style.display = "block";
             standbyEl.style.display = "none";
+            stageEl.classList.add("has-frame");
             if (typeof msg.cursorXNorm === "number" && typeof msg.cursorYNorm === "number") {
               updatePipCursor(msg.cursorXNorm, msg.cursorYNorm, msg.stepLabel || "Jarvis", Boolean(msg.click));
             }
@@ -551,18 +1168,21 @@
       };
       ws.onclose = () => setTimeout(connect, 2500);
     }
+
     async function syncInitialPauseState() {
       try {
         const res = await fetch("/api/permissions");
         if (res.ok) {
           const cfg = await res.json();
-          if (typeof cfg?.paused === "boolean") {
-            applyPausedUi(cfg.paused, false);
+          // Não sobrescreve um estado ao vivo que já chegou pelo WebSocket
+          if (typeof cfg?.paused === "boolean" && cfg.paused !== isPaused) {
+            applyPausedUi(cfg.paused, isActive, isActive ? stepEl.textContent : undefined);
           }
         }
       } catch {}
     }
 
+    layoutDock();
     void syncInitialPauseState();
     connect();
   </script>

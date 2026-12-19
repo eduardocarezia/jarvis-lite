@@ -2,9 +2,17 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Jarvis desktop windows (main, notch, pip, drag-guide)",
-  "windows": ["main", "notch", "pip", "drag-guide"],
+  "windows": [
+    "main",
+    "notch",
+    "pip",
+    "drag-guide"
+  ],
   "remote": {
-    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://localhost:*/*"
+    ]
   },
   "permissions": [
     "core:default",
@@ -22,6 +30,18 @@
     "allow-hide-drag-guide",
     "allow-start-app-drag",
     "allow-move-to-applications",
-    "allow-allow-desktop-foreground"
+    "allow-allow-desktop-foreground",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-set-size",
+    "core:window:allow-set-theme",
+    "allow-get-platform-chrome",
+    "allow-set-window-mode",
+    "allow-set-window-theme",
+    "allow-window-minimize",
+    "allow-window-toggle-maximize",
+    "allow-window-close",
+    "allow-set-notch-tray-height",
+    "allow-is-pip-open"
   ]
 }

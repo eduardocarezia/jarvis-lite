@@ -3,5 +3,23 @@
     "resources": {
       "resources/runtime": "runtime"
     }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Jarvis",
+        "url": "index.html",
+        "width": 720,
+        "height": 660,
+        "minWidth": 360,
+        "minHeight": 460,
+        "center": true,
+        "resizable": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": true
+      }
+    ]
   }
 }

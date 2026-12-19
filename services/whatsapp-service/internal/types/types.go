@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	ServiceVersion      = "1.1.2"
+	ServiceVersion      = "1.2.0"
 	DefaultLoopbackHost = "127.0.0.1"
 	DefaultPort         = 47831
 	DefaultBridgeURL    = "http://127.0.0.1:47830/mcp"

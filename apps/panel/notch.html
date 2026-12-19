@@ -1,9 +1,21 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jarvis Notch</title>
+  <script>
+    (function () {
+      var pref = "dark";
+      try {
+        var s = localStorage.getItem("jarvis.theme");
+        if (s === "light" || s === "system" || s === "dark") pref = s;
+      } catch (e) {}
+      var dark = true;
+      try { dark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
+      document.documentElement.setAttribute("data-theme", pref === "system" ? (dark ? "dark" : "light") : pref);
+    })();
+  </script>
   <style>
     :root {
       --bg: #000000;
@@ -15,6 +27,26 @@
       --wing-w: 64px;
       --notch-w: 166px;
       --bar-h: 30px;
+      --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+      /* Cápsula Windows (Apple Glass adaptativo) */
+      --pill-bg: rgba(14, 20, 25, 0.8);
+      --pill-rim: rgba(255, 255, 255, 0.12);
+      --pill-spec: rgba(255, 255, 255, 0.2);
+      --pill-text: #F0F6FA;
+      --pill-tag: #5EEAD4;
+      --pill-live: #4ADE80;
+      --pill-amber: #FBBF24;
+      --pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    html[data-theme="light"] {
+      --pill-bg: rgba(255, 255, 255, 0.84);
+      --pill-rim: rgba(15, 23, 42, 0.12);
+      --pill-spec: rgba(255, 255, 255, 0.95);
+      --pill-text: #070B0E;
+      --pill-tag: #0F766E;
+      --pill-live: #047857;
+      --pill-amber: #B45309;
+      --pill-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
     }
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
@@ -25,9 +57,10 @@
       background: transparent;
       overflow: hidden;
       font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
 
-    /* Native macOS Hardware Notch Shell (flush at y=0 with concave top ears) */
+    /* Notch de hardware do macOS (encaixe em y = 0 com orelhas côncavas) — sempre preto */
     .mac-wrap {
       width: 100%;
       height: var(--bar-h);
@@ -35,7 +68,9 @@
       align-items: flex-start;
       justify-content: center;
       cursor: pointer;
+      pointer-events: none;
     }
+    .mac-wrap > * { pointer-events: auto; }
     .ear {
       width: var(--ear-w);
       height: var(--ear-w);
@@ -50,20 +85,35 @@
       align-items: center;
       color: var(--text);
       position: relative;
-      transition: box-shadow 0.18s ease, background 0.18s ease;
+      transition: background 0.18s ease;
     }
-    .mac-wrap:hover .mac-body {
-      box-shadow: inset 0 -1.5px 0 rgba(74, 222, 128, 0.7);
+    /* Brilho suave na borda inferior (hover / ativo / aprovação) */
+    .mac-body::after {
+      content: "";
+      position: absolute;
+      left: 14%;
+      right: 14%;
+      bottom: 0;
+      height: 1.5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, var(--glow, var(--emerald)) 30%, var(--glow, var(--mint)) 70%, transparent);
+      box-shadow: 0 0 10px 1px var(--glow, rgba(74, 222, 128, 0.55));
+      opacity: 0;
+      transform: scaleX(0.6);
+      transition: opacity 280ms ease, transform 420ms var(--ease-spring);
+      pointer-events: none;
     }
-    .mac-wrap.active .mac-body {
-      box-shadow: inset 0 -1.5px 0 rgba(74, 222, 128, 0.9);
+    .mac-wrap:hover .mac-body::after { opacity: 0.7; transform: scaleX(1); }
+    .mac-wrap.active .mac-body::after { opacity: 0.85; transform: scaleX(1); }
+    .mac-wrap.approval .mac-body { background: #141106; }
+    .mac-wrap.approval .mac-body::after {
+      --glow: var(--amber);
+      opacity: 1;
+      transform: scaleX(1);
+      animation: glowBreath 1.4s ease-in-out infinite;
     }
-    .mac-wrap.approval .mac-body {
-      background: #141106;
-      box-shadow: inset 0 -2px 0 rgba(251, 191, 36, 0.95);
-    }
+    @keyframes glowBreath { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 
-    /* Hardware notch mode: left wing | camera gap | right wing */
     .wing {
       height: 100%;
       display: flex;
@@ -89,46 +139,50 @@
       padding: 0 10px 0 8px;
     }
 
-    /* External monitor macOS Island mode (no hardware camera gap) */
-    .mac-wrap.island-mode .camera-gap {
-      display: none;
-    }
-    .mac-wrap.island-mode .wing-left {
-      width: auto;
-      padding: 0 6px 0 12px;
-    }
-    .mac-wrap.island-mode .wing-right {
-      width: auto;
-      padding: 0 12px 0 2px;
-    }
+    /* Monitor externo: ilha macOS (sem câmera) */
+    .mac-wrap.island-mode .camera-gap { display: none; }
+    .mac-wrap.island-mode .wing-left { width: auto; padding: 0 6px 0 12px; }
+    .mac-wrap.island-mode .wing-right { width: auto; padding: 0 12px 0 2px; }
 
-    /* Windows floating Pill mode */
+    /* Windows: cápsula Apple Glass translúcida adaptativa Claro/Escuro */
+    /* A janela Windows cresce para cima: a cápsula fica ancorada na base (40px) */
     .mac-wrap.win-pill {
-      height: 100%;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 40px;
       align-items: center;
     }
     .mac-wrap.win-pill .ear,
-    .mac-wrap.win-pill .camera-gap {
-      display: none;
-    }
+    .mac-wrap.win-pill .camera-gap { display: none; }
     .mac-wrap.win-pill .mac-body {
       height: 34px;
       border-radius: 999px;
-      background: rgba(7, 11, 14, 0.96);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      background: var(--pill-bg);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      backdrop-filter: blur(20px) saturate(180%);
+      box-shadow:
+        inset 0 1px 0 var(--pill-spec),
+        inset 0 0 0 1px var(--pill-rim),
+        var(--pill-shadow);
+      color: var(--pill-text);
       padding: 0 4px;
+      transition: transform 100ms ease-out, background 240ms ease;
     }
-    .mac-wrap.win-pill .wing-left {
-      width: auto;
-      padding: 0 6px 0 10px;
-    }
-    .mac-wrap.win-pill .wing-right {
-      width: auto;
-      padding: 0 10px 0 2px;
-    }
+    .mac-wrap.win-pill:active .mac-body { transform: scale(0.97); }
+    .mac-wrap.win-pill .mac-body::after { left: 22%; right: 22%; bottom: 1px; }
+    .mac-wrap.win-pill.approval .mac-body { background: var(--pill-bg); }
+    .mac-wrap.win-pill .wing-left { width: auto; padding: 0 6px 0 10px; }
+    .mac-wrap.win-pill .wing-right { width: auto; padding: 0 10px 0 2px; }
+    .mac-wrap.win-pill .brand { color: var(--pill-text); }
+    .mac-wrap.win-pill .status-tag { color: var(--pill-tag); }
+    .mac-wrap.win-pill.active .status-tag { color: var(--pill-live); }
+    .mac-wrap.win-pill.approval .status-tag { color: var(--pill-amber); }
 
+    /* LED / Orb com pulso orgânico */
     .led {
+      position: relative;
       width: 7px;
       height: 7px;
       border-radius: 50%;
@@ -136,20 +190,40 @@
       flex-shrink: 0;
       transition: background 0.2s ease, box-shadow 0.2s ease;
     }
+    .led::after {
+      content: "";
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--led-glow, transparent) 0%, transparent 70%);
+      opacity: 0;
+    }
     .mac-wrap.active .led {
       background: var(--emerald);
       box-shadow: 0 0 8px var(--emerald);
-      animation: pulse 1.6s ease-in-out infinite;
+      animation: organic 2.4s ease-in-out infinite;
+      --led-glow: rgba(94, 234, 212, 0.9);
     }
+    .mac-wrap.active .led::after { animation: halo 2.4s ease-in-out infinite; }
     .mac-wrap.approval .led {
       background: var(--amber);
       box-shadow: 0 0 9px var(--amber);
-      animation: pulse 0.85s ease-in-out infinite;
+      animation: organic 1.1s ease-in-out infinite;
+      --led-glow: rgba(251, 191, 36, 0.9);
     }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.25); opacity: 0.65; }
+    .mac-wrap.approval .led::after { animation: halo 1.1s ease-in-out infinite; }
+    @keyframes organic {
+      0% { transform: scale(1); opacity: 1; }
+      22% { transform: scale(1.28); opacity: 0.85; }
+      38% { transform: scale(1.08); opacity: 0.95; }
+      58% { transform: scale(1.22); opacity: 0.78; }
+      100% { transform: scale(1); opacity: 1; }
     }
+    @keyframes halo {
+      0%, 100% { opacity: 0; transform: scale(0.8); }
+      40% { opacity: 0.8; transform: scale(1.9); }
+    }
+
     .logo {
       width: 17px;
       height: 17px;
@@ -172,16 +246,221 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .mac-wrap.active .status-tag {
-      color: var(--emerald);
+    .mac-wrap.active .status-tag { color: var(--emerald); }
+    .mac-wrap.approval .status-tag { color: var(--amber); }
+
+    /* Shimmer luminoso diagonal quando AO VIVO */
+    .mac-wrap.live-shimmer .status-tag {
+      background: linear-gradient(115deg, var(--emerald) 0%, var(--emerald) 36%, #EAFFF6 50%, var(--mint) 58%, var(--emerald) 72%, var(--emerald) 100%);
+      background-size: 280% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: shimmer 2.2s linear infinite;
     }
-    .mac-wrap.approval .status-tag {
-      color: var(--amber);
+    html[data-theme="light"] .mac-wrap.win-pill.live-shimmer .status-tag {
+      background-image: linear-gradient(115deg, #047857 0%, #047857 36%, #34D399 50%, #0F766E 58%, #047857 72%, #047857 100%);
+    }
+    /* Na cápsula de vidro (backdrop-filter) o clip de texto não é confiável: brilho pulsante */
+    body .mac-wrap.win-pill.live-shimmer .status-tag,
+    html[data-theme="light"] body .mac-wrap.win-pill.live-shimmer .status-tag {
+      background: none;
+      -webkit-background-clip: border-box;
+      background-clip: border-box;
+      color: var(--pill-live);
+      animation: tagGlow 2.2s ease-in-out infinite;
+    }
+    body .mac-wrap.win-pill.approval.live-shimmer .status-tag { color: var(--pill-amber); }
+    @keyframes tagGlow {
+      0%, 100% { text-shadow: 0 0 0 transparent; opacity: 1; }
+      50% { text-shadow: 0 0 8px currentColor; opacity: 0.82; }
+    }
+    .mac-wrap.approval.live-shimmer .status-tag {
+      background-image: linear-gradient(115deg, #FBBF24 0%, #FBBF24 36%, #FFF7DB 50%, #FCD34D 58%, #FBBF24 72%, #FBBF24 100%);
+    }
+    @keyframes shimmer {
+      from { background-position: 100% 0; }
+      to { background-position: -180% 0; }
+    }
+
+    /* ---------- Gaveta suspensa de ações (Dynamic Island) ---------- */
+    :root {
+      --tray-bg: rgba(14, 20, 25, 0.9);
+      --tray-rim: rgba(255, 255, 255, 0.10);
+      --tray-spec: rgba(255, 255, 255, 0.16);
+      --tray-text: #F0F6FA;
+      --tray-muted: #94A3B8;
+      --tray-ok: #4ADE80;
+      --tray-run: #5EEAD4;
+      --tray-err: #F87171;
+      --tray-tag-bg: rgba(255, 255, 255, 0.06);
+      --tray-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+    }
+    html[data-theme="light"] {
+      --tray-bg: rgba(255, 255, 255, 0.94);
+      --tray-rim: rgba(15, 23, 42, 0.10);
+      --tray-spec: rgba(255, 255, 255, 0.95);
+      --tray-text: #070B0E;
+      --tray-muted: #475569;
+      --tray-ok: #047857;
+      --tray-run: #0F766E;
+      --tray-err: #DC2626;
+      --tray-tag-bg: rgba(15, 23, 42, 0.05);
+      --tray-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+    }
+    .tray {
+      position: absolute;
+      left: 50%;
+      top: calc(var(--bar-h) + 6px);
+      width: min(332px, calc(100vw - 12px));
+      padding: 9px 10px;
+      border-radius: 16px;
+      background: var(--tray-bg);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      backdrop-filter: blur(20px) saturate(180%);
+      box-shadow: inset 0 1px 0 var(--tray-spec), inset 0 0 0 1px var(--tray-rim), var(--tray-shadow);
+      color: var(--tray-text);
+      cursor: pointer;
+      display: none;
+      opacity: 0;
+      transform-origin: top center;
+      transform: translateX(-50%) translateY(-10px) scale(0.92, 0.6);
+      filter: blur(3px);
+      transition:
+        opacity 260ms ease,
+        transform 420ms var(--ease-spring),
+        filter 300ms ease;
+    }
+    .mac-wrap.win-pill ~ .tray {
+      top: auto;
+      bottom: calc(40px + 6px);
+      transform-origin: bottom center;
+      transform: translateX(-50%) translateY(10px) scale(0.92, 0.6);
+    }
+    .tray.is-measuring {
+      display: block;
+      visibility: hidden;
+      transition: none;
+    }
+    .tray.is-open,
+    .tray.is-closing {
+      display: block;
+    }
+    .tray.is-open {
+      opacity: 1;
+      filter: none;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .mac-wrap.win-pill ~ .tray.is-open { transform: translateX(-50%) translateY(0) scale(1); }
+    .tray.is-closing {
+      transition: opacity 200ms ease-in, transform 220ms cubic-bezier(0.4, 0, 1, 1), filter 200ms ease-in;
+    }
+    .tray:active { transform: translateX(-50%) scale(0.98); }
+    .tray-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .t-row {
+      display: grid;
+      grid-template-columns: 16px 1fr auto;
+      align-items: center;
+      gap: 9px;
+      min-height: 24px;
+      animation: rowIn 360ms var(--ease-spring) both;
+    }
+    .t-row:not(.t-current) { opacity: 0.72; }
+    .t-row.t-current { min-height: 36px; }
+    @keyframes rowIn {
+      from { opacity: 0; transform: translateY(-4px); }
+    }
+    .t-glyph {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1;
+    }
+    .t-ok { color: var(--tray-ok); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tray-ok) 40%, transparent); }
+    .t-err { color: var(--tray-err); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tray-err) 40%, transparent); }
+    .t-run::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--tray-run);
+      box-shadow: 0 0 9px var(--tray-run);
+      animation: organic 1.6s ease-in-out infinite;
+    }
+    .t-copy {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .t-label {
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .t-current .t-label { font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; }
+    .t-current.is-running .t-label {
+      background: linear-gradient(105deg, var(--tray-text) 0%, var(--tray-text) 38%, var(--tray-run) 50%, var(--tray-text) 62%, var(--tray-text) 100%);
+      background-size: 260% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: shimmer 2.4s linear infinite;
+    }
+    .t-detail {
+      font-size: 11px;
+      color: var(--tray-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .t-tag {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--tray-muted);
+      background: var(--tray-tag-bg);
+      padding: 2px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      .tray { -webkit-backdrop-filter: none; backdrop-filter: none; }
+      .mac-wrap.win-pill .mac-body {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      :root { --pill-bg: rgba(14, 20, 25, 0.97); }
+      html[data-theme="light"] { --pill-bg: rgba(255, 255, 255, 0.98); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .led, .led::after, .mac-body::after, .status-tag, .t-run::after, .t-label, .t-row { animation: none !important; }
+      .t-current.is-running .t-label { color: var(--tray-text); background: none; }
+      .tray, .mac-wrap.win-pill ~ .tray, .tray.is-open, .mac-wrap.win-pill ~ .tray.is-open, .tray:active {
+        transform: translateX(-50%) !important;
+        filter: none !important;
+        transition: opacity 160ms ease !important;
+      }
+      .mac-wrap.live-shimmer .status-tag { color: var(--emerald); background: none; }
     }
   </style>
 </head>
 <body>
-  <div id="wrap" class="mac-wrap" title="Clique para abrir a Mini-TV PiP · Botão direito abre o Painel">
+  <div id="wrap" class="mac-wrap" title="Clique para abrir a Mini-TV · Botão direito abre o Painel">
     <svg class="ear" viewBox="0 0 10 10" aria-hidden="true">
       <path d="M10 0H0C5.52 0 10 4.48 10 10V0Z" fill="#000000" />
     </svg>
@@ -194,13 +473,17 @@
       </div>
       <div class="camera-gap" aria-hidden="true"></div>
       <div class="wing wing-right">
-        <span id="tag" class="status-tag">Jarvis</span>
+        <span id="tag" class="status-tag">Ocioso</span>
       </div>
     </div>
 
     <svg class="ear" viewBox="0 0 10 10" aria-hidden="true">
       <path d="M0 0H10C4.48 0 0 4.48 0 10V0Z" fill="#000000" />
     </svg>
+  </div>
+
+  <div id="activity-tray" class="tray" role="status" aria-live="polite" title="Abrir a Mini-TV">
+    <ol id="tray-list" class="tray-list"></ol>
   </div>
 
   <script>
@@ -210,6 +493,23 @@
     const wrapEl = document.getElementById("wrap");
     const brandEl = document.getElementById("brand");
     const tagEl = document.getElementById("tag");
+
+    // Tema sincronizado com o Painel (afeta a cápsula Windows; o notch de hardware é sempre preto)
+    function applyThemeFromStorage() {
+      let pref = "dark";
+      try {
+        const s = localStorage.getItem("jarvis.theme");
+        if (s === "light" || s === "system" || s === "dark") pref = s;
+      } catch {}
+      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      root.setAttribute("data-theme", pref === "system" ? (dark ? "dark" : "light") : pref);
+    }
+    window.addEventListener("storage", (e) => { if (e.key === "jarvis.theme") applyThemeFromStorage(); });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyThemeFromStorage);
+    try {
+      const ch = new BroadcastChannel("jarvis-theme");
+      ch.onmessage = () => applyThemeFromStorage();
+    } catch {}
 
     if (mode === "mac-notch") {
       const notchW = Number(params.get("notchW") || "166");
@@ -221,33 +521,25 @@
       root.style.setProperty("--ear-w", `${earW}px`);
       root.style.setProperty("--bar-h", `${barH}px`);
       brandEl.textContent = "";
-      tagEl.textContent = "Jarvis";
     } else if (mode === "mac-island") {
       const barH = Number(params.get("barH") || "30");
       root.style.setProperty("--bar-h", `${barH}px`);
       wrapEl.classList.add("island-mode");
       brandEl.textContent = "Jarvis";
-      tagEl.textContent = "PiP";
     } else {
       wrapEl.classList.add("win-pill");
       brandEl.textContent = "Jarvis";
-      tagEl.textContent = "PiP";
     }
 
-    let idleTag = mode === "mac-notch" ? "Jarvis" : "PiP";
-    let currentState = "idle";
-
-    wrapEl.addEventListener("mouseenter", () => {
-      if (currentState === "idle") tagEl.textContent = "PiP";
-    });
-    wrapEl.addEventListener("mouseleave", () => {
-      if (currentState === "idle") tagEl.textContent = idleTag;
-    });
+    // Exatamente 2 estados: "Ativo" (atuando, inclusive com aprovação pendente) e "Ocioso"
+    const IDLE_TITLE = "Clique para abrir a Mini-TV · Botão direito abre o Painel";
+    tagEl.textContent = "Ocioso";
+    wrapEl.title = IDLE_TITLE;
 
     function invokeTauri(cmd, args = {}) {
       const inv = window.__TAURI__?.core?.invoke;
-      if (inv) return inv(cmd, args).catch(() => {});
-      return Promise.resolve();
+      if (inv) return inv(cmd, args).catch(() => null);
+      return Promise.resolve(null);
     }
 
     wrapEl.addEventListener("click", () => {
@@ -259,40 +551,327 @@
       invokeTauri("show_main_window");
     });
 
-    function connect() {
+    // =====================================================================
+    // Gaveta dinâmica de ações sob o Notch (abre ao agir, colapsa ao parar)
+    // =====================================================================
+    const trayEl = document.getElementById("activity-tray");
+    const trayList = document.getElementById("tray-list");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const TRAY_GAP = 6;
+    const TRAY_SHADOW_ROOM = 12;
+    const IDLE_AFTER_MS = 2200;
+    const DONE_BREATH_MS = 1400;
+    const COLLAPSE_MS = 220;
+
+    let items = []; // { key, label, detail, source, status, at }
+    let pipActive = false;
+    let pipPaused = false;
+    let hasApproval = false;
+    let lastStatusStep = "";
+    let lastEventAt = 0;
+    let lastActionLogAt = 0;
+    let sessionActive = false;
+    let pipOpen = false;
+    let trayOpen = false;
+    let trayBusy = Promise.resolve();
+    let idleTimer = null;
+    let finishTimer = null;
+
+    const SOURCE_TAG = { chrome: "Chrome", desktop: "PC", whatsapp: "WhatsApp", harness: "IA" };
+    const IGNORED_ACTIONS = new Set(["set_agent_active", "ensure_jarvis_group", "ensure_jarvis_window"]);
+
+    function humanizeAction(action, source) {
+      const raw = String(action || "").toLowerCase();
+      const a = raw.replace(/^(chrome|pc|desktop|whatsapp)_/, "");
+      const src = raw.startsWith("pc_") || raw.startsWith("desktop_")
+        ? "desktop"
+        : raw.startsWith("whatsapp_")
+          ? "whatsapp"
+          : source || "chrome";
+      if (src === "whatsapp") return "Consultando WhatsApp...";
+      if (src === "desktop") {
+        if (a === "apps" || a.includes("list_apps")) return "Procurando aplicativos...";
+        if (a === "inspect" || a.includes("read") || a.includes("snapshot")) return "Lendo janela do app...";
+        return "Interagindo no computador...";
+      }
+      if (src === "harness") return "Sua IA está trabalhando...";
+      if (["navigate", "new_tab", "go_back", "go_forward", "reload"].includes(a)) return "Acessando página...";
+      if (["list_tabs", "switch_tab", "get_active_tab", "close_tab", "close_managed_tabs"].includes(a)) return "Acessando abas...";
+      if (["read_page", "wait_for", "get_console_logs", "get_network_requests", "list_media"].includes(a)) return "Procurando e lendo página...";
+      if (["click", "type", "scroll", "hover", "press_key", "select_option", "upload_file"].includes(a)) return "Interagindo na página...";
+      if (a === "screenshot") return "Capturando tela...";
+      if (a === "download_media") return "Baixando mídia...";
+      if (a === "evaluate_js") return "Executando script na página...";
+      return "Atuando no Chrome...";
+    }
+
+    function humanizeStepLabel(step, source) {
+      const s = String(step || "").toLowerCase();
+      if (source === "desktop") {
+        if (/procur|list|apps|aplicativ/.test(s)) return "Procurando aplicativos...";
+        if (/ler|lendo|inspec|janela/.test(s)) return "Lendo janela do app...";
+        return "Interagindo no computador...";
+      }
+      if (/naveg|abrindo|acess|url|http/.test(s)) return "Acessando página...";
+      if (/aba/.test(s)) return "Acessando abas...";
+      if (/lend|ler|read|procur/.test(s)) return "Procurando e lendo página...";
+      if (/clic|digit|rol|scroll|tecla|selec|hover/.test(s)) return "Interagindo na página...";
+      if (/captur|print|screenshot/.test(s)) return "Capturando tela...";
+      return source === "chrome" ? "Atuando no Chrome..." : "Interagindo no computador...";
+    }
+
+    function shortDetail(text) {
+      const clean = String(text || "").replace(/^Jarvis\s*·\s*/i, "").replace(/\s+/g, " ").trim();
+      return clean.length > 58 ? `${clean.slice(0, 57)}…` : clean;
+    }
+
+    function setNotchState() {
+      const active = sessionActive || pipActive || hasApproval;
+      wrapEl.classList.toggle("active", active && !hasApproval);
+      wrapEl.classList.toggle("approval", hasApproval);
+      wrapEl.classList.toggle("live-shimmer", active);
+      tagEl.textContent = active ? "Ativo" : "Ocioso";
+    }
+
+    function renderTray() {
+      const visible = items.slice(0, 3);
+      trayList.innerHTML = visible
+        .map((it, i) => {
+          const running = it.status === "running";
+          const glyph = running
+            ? `<span class="t-glyph t-run" aria-hidden="true"></span>`
+            : it.status === "error"
+              ? `<span class="t-glyph t-err" aria-hidden="true">✕</span>`
+              : `<span class="t-glyph t-ok" aria-hidden="true">✓</span>`;
+          const tag = SOURCE_TAG[it.source] || "";
+          const detail = i === 0 && it.detail ? `<span class="t-detail">${escapeHtml(it.detail)}</span>` : "";
+          return `
+            <li class="t-row${i === 0 ? " t-current" : ""}${running ? " is-running" : ""}">
+              ${glyph}
+              <span class="t-copy">
+                <span class="t-label">${escapeHtml(it.label)}</span>
+                ${detail}
+              </span>
+              ${tag ? `<span class="t-tag">${tag}</span>` : ""}
+            </li>`;
+        })
+        .join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function measureTrayExtra() {
+      const wasHidden = !trayEl.classList.contains("is-measuring") && !trayOpen;
+      if (wasHidden) trayEl.classList.add("is-measuring");
+      const h = Math.ceil(trayEl.offsetHeight);
+      if (wasHidden) trayEl.classList.remove("is-measuring");
+      return h + TRAY_GAP + TRAY_SHADOW_ROOM;
+    }
+
+    function queue(fn) {
+      trayBusy = trayBusy.then(fn, fn);
+      return trayBusy;
+    }
+
+    function wantTrayOpen() {
+      return sessionActive && items.length > 0 && !pipOpen;
+    }
+
+    function syncTray() {
+      return queue(async () => {
+        if (wantTrayOpen()) {
+          renderTray();
+          const extra = measureTrayExtra();
+          await invokeTauri("set_notch_tray_height", { extraHeight: extra });
+          if (!trayOpen) {
+            trayOpen = true;
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            trayEl.classList.remove("is-closing");
+            trayEl.classList.add("is-open");
+          }
+        } else if (trayOpen) {
+          trayOpen = false;
+          trayEl.classList.add("is-closing");
+          trayEl.classList.remove("is-open");
+          await new Promise((r) => setTimeout(r, reduceMotion.matches ? 120 : COLLAPSE_MS));
+          trayEl.classList.remove("is-closing");
+          await invokeTauri("set_notch_tray_height", { extraHeight: 0 });
+        } else {
+          renderTray();
+        }
+      });
+    }
+
+    function scheduleIdleCheck() {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(checkIdle, IDLE_AFTER_MS);
+    }
+
+    function checkIdle() {
+      if (!sessionActive) return;
+      if (pipActive && !pipPaused) {
+        scheduleIdleCheck();
+        return;
+      }
+      // Ação Chrome longa ainda rodando (ex.: leitura pesada) — aguarda até 30s
+      const longRunning = items.some((it) => it.status === "running" && it.fromLog && Date.now() - it.at < 30_000);
+      if (longRunning || Date.now() - lastEventAt < IDLE_AFTER_MS) {
+        scheduleIdleCheck();
+        return;
+      }
+      finishSession(DONE_BREATH_MS);
+    }
+
+    function finishSession(breathMs) {
+      clearTimeout(idleTimer);
+      clearTimeout(finishTimer);
+      items.forEach((it) => {
+        if (it.status === "running") it.status = "done";
+      });
+      if (trayOpen) renderTray();
+      finishTimer = setTimeout(() => {
+        sessionActive = false;
+        items = [];
+        lastStatusStep = "";
+        setNotchState();
+        void syncTray();
+      }, breathMs);
+    }
+
+    function pushActivity({ key, label, detail, source, status = "running", fromLog = false }) {
+      clearTimeout(finishTimer);
+      lastEventAt = Date.now();
+      const existing = items.find((it) => it.key === key);
+      if (existing) {
+        existing.status = status;
+        if (detail) existing.detail = detail;
+        existing.label = label || existing.label;
+      } else {
+        if (status === "running") {
+          // A nova ação atual encerra a anterior que não for de log real
+          items.forEach((it) => {
+            if (it.status === "running" && !it.fromLog) it.status = "done";
+          });
+        }
+        items.unshift({ key, label, detail, source, status, at: Date.now(), fromLog });
+        if (items.length > 8) items.length = 8;
+      }
+      // Mantém a ação em execução sempre no topo
+      items.sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || b.at - a.at);
+      sessionActive = true;
+      setNotchState();
+      scheduleIdleCheck();
+      void syncTray();
+    }
+
+    function heartbeat() {
+      if (!sessionActive) return;
+      lastEventAt = Date.now();
+      scheduleIdleCheck();
+    }
+
+    trayEl.addEventListener("click", () => {
+      invokeTauri("show_pip_window");
+    });
+
+    // Visibilidade da Mini-TV: não sobrepõe a gaveta ao PiP aberto
+    function setPipOpen(open) {
+      const next = Boolean(open);
+      if (next === pipOpen) return;
+      pipOpen = next;
+      void syncTray();
+    }
+    try {
+      window.__TAURI__?.event?.listen?.("pip-visibility", (ev) => setPipOpen(ev?.payload === true || ev?.payload?.visible === true));
+    } catch {}
+    invokeTauri("is_pip_open").then((v) => {
+      if (typeof v === "boolean") setPipOpen(v);
+    });
+
+    // ---------- /ws/pip: estado, passo ao vivo, frames e cursor ----------
+    function onPipMessage(msg) {
+      if (msg.type === "pip_status") {
+        const wasActive = pipActive;
+        hasApproval = Boolean(msg.pendingApproval);
+        pipActive = Boolean(msg.active) && !msg.paused;
+        pipPaused = Boolean(msg.paused);
+        if (hasApproval) {
+          wrapEl.title = `Aprovar clique em ${msg.pendingApproval.appName} (1 clique)`;
+          invokeTauri("show_pip_window");
+        } else if (pipActive) {
+          wrapEl.title = msg.stepLabel || `Jarvis ativo em ${msg.appName || "PC"}`;
+        } else {
+          wrapEl.title = msg.paused ? "Jarvis pausado — clique para abrir a Mini-TV" : IDLE_TITLE;
+        }
+
+        const step = String(msg.stepLabel || "").trim();
+        const chromeCoveredByLog = msg.source === "chrome" && Date.now() - lastActionLogAt < 3000;
+        if (pipActive && step && step !== lastStatusStep && !chromeCoveredByLog) {
+          lastStatusStep = step;
+          const source = msg.source === "chrome" ? "chrome" : "desktop";
+          pushActivity({
+            key: `s:${source}:${step}`,
+            label: humanizeStepLabel(step, source),
+            detail: shortDetail(step),
+            source,
+          });
+        } else if (pipActive) {
+          heartbeat();
+        }
+
+        if (pipPaused && sessionActive) {
+          finishSession(0);
+        } else if (wasActive && !pipActive && sessionActive) {
+          finishSession(DONE_BREATH_MS);
+        }
+        setNotchState();
+      } else if (msg.type === "pip_frame" || msg.type === "pip_cursor") {
+        heartbeat();
+      }
+    }
+
+    // ---------- /ws/panel: log real de ações ----------
+    function onPanelMessage(msg) {
+      if (msg.type === "action_log" && msg.entry) {
+        const e = msg.entry;
+        if (IGNORED_ACTIONS.has(String(e.action || ""))) return;
+        lastActionLogAt = Date.now();
+        const status = e.status === "running" || e.status === "awaiting_approval"
+          ? "running"
+          : e.status === "error" || e.status === "blocked"
+            ? "error"
+            : "done";
+        pushActivity({
+          key: `a:${e.id}`,
+          label: humanizeAction(e.action, e.source),
+          detail: shortDetail(e.summary),
+          source: e.source || "chrome",
+          status,
+          fromLog: true,
+        });
+      } else if (msg.type === "permissions_updated" && msg.config?.paused === true && sessionActive) {
+        finishSession(0);
+      } else if (msg.type === "status" && msg.paused === true && sessionActive) {
+        finishSession(0);
+      }
+    }
+
+    function connectWs(path, handler) {
       const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${wsProto}//${location.host}/ws/pip`);
+      const ws = new WebSocket(`${wsProto}//${location.host}${path}`);
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(String(ev.data));
-          if (msg.type === "pip_status") {
-            const hasApproval = Boolean(msg.pendingApproval);
-            wrapEl.classList.toggle("active", Boolean(msg.active) && !hasApproval);
-            wrapEl.classList.toggle("approval", hasApproval);
-            if (hasApproval) {
-              currentState = "approval";
-              tagEl.textContent = "Aprovar";
-              wrapEl.title = `Aprovar clique em ${msg.pendingApproval.appName} (1 clique)`;
-              invokeTauri("show_pip_window");
-            } else if (msg.active) {
-              currentState = "active";
-              tagEl.textContent = "AO VIVO";
-              wrapEl.title = msg.stepLabel || `Jarvis ativo em ${msg.appName || "PC"}`;
-            } else if (msg.paused) {
-              currentState = "paused";
-              tagEl.textContent = "Pausa";
-              wrapEl.title = "Jarvis pausado — clique para abrir Mini-TV PiP";
-            } else {
-              currentState = "idle";
-              tagEl.textContent = idleTag;
-              wrapEl.title = "Clique para abrir a Mini-TV PiP · Botão direito abre o Painel";
-            }
-          }
+          handler(JSON.parse(String(ev.data)));
         } catch {}
       };
-      ws.onclose = () => setTimeout(connect, 2500);
+      ws.onclose = () => setTimeout(() => connectWs(path, handler), 2500);
     }
-    connect();
+
+    setNotchState();
+    connectWs("/ws/pip", onPipMessage);
+    connectWs("/ws/panel", onPanelMessage);
   </script>
 </body>
 </html>

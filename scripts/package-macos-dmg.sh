@@ -27,7 +27,7 @@ for cmd in node pnpm go cargo swift hdiutil codesign shasum ditto; do
   fi
 done
 
-VERSION="$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1],'utf8')).version || '1.1.2');" "${REPO_ROOT}/package.json")"
+VERSION="$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1],'utf8')).version || '1.2.0');" "${REPO_ROOT}/package.json")"
 ARCH="$(uname -m)"
 DMG_ARCH="${ARCH}"
 if [[ "${ARCH}" == "arm64" || "${ARCH}" == "aarch64" ]]; then

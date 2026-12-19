@@ -206,7 +206,7 @@ test("Jarvis v1.1 enforces P0 security (CSWSH/CSRF/Denylist/Upload Sandbox), exp
     extWs.send(
       JSON.stringify({
         type: "extension_hello",
-        version: "1.1.2",
+        version: "1.2.0",
         paused: false,
         tabs: [{ id: 42, windowId: 1, title: "Automatiza AI", url: "https://automatiza-ai.com", active: true }],
       }),
@@ -1160,7 +1160,7 @@ test("Chrome headless tab group: MCP chrome_new_tab uses inJarvisGroup (no separ
   extWs.send(
     JSON.stringify({
       type: "extension_hello",
-      version: "1.1.2",
+      version: "1.2.0",
       paused: false,
       tabs: Array.from(mockTabs.values()),
     }),
@@ -2102,7 +2102,7 @@ test("Full antigravity-chrome parity: all 24 MCP tools, retrocompatible aliases,
   extWs.send(
     JSON.stringify({
       type: "extension_hello",
-      version: "1.1.2",
+      version: "1.2.0",
       paused: false,
       tabs: [sampleTab],
     }),

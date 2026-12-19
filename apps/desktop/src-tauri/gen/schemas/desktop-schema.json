@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the allow_desktop_foreground command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_platform_chrome command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-platform-chrome",
+          "markdownDescription": "Enables the get_platform_chrome command without any pre-configured scope."
+        },
+        {
           "description": "Enables the hide_drag_guide command without any pre-configured scope.",
           "type": "string",
           "const": "allow-hide-drag-guide",
@@ -195,6 +201,12 @@
           "markdownDescription": "Enables the hide_pip_window command without any pre-configured scope."
         },
         {
+          "description": "Enables the is_pip_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-pip-open",
+          "markdownDescription": "Enables the is_pip_open command without any pre-configured scope."
+        },
+        {
           "description": "Enables the move_to_applications command without any pre-configured scope.",
           "type": "string",
           "const": "allow-move-to-applications",
@@ -205,6 +217,24 @@
           "type": "string",
           "const": "allow-open-drag-guide",
           "markdownDescription": "Enables the open_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_notch_tray_height command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-notch-tray-height",
+          "markdownDescription": "Enables the set_notch_tray_height command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_window_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-window-mode",
+          "markdownDescription": "Enables the set_window_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_window_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-window-theme",
+          "markdownDescription": "Enables the set_window_theme command without any pre-configured scope."
         },
         {
           "description": "Enables the show_main_window command without any pre-configured scope.",
@@ -231,10 +261,34 @@
           "markdownDescription": "Enables the toggle_pip_window command without any pre-configured scope."
         },
         {
+          "description": "Enables the window_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-close",
+          "markdownDescription": "Enables the window_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_minimize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-minimize",
+          "markdownDescription": "Enables the window_minimize command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_toggle_maximize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-toggle-maximize",
+          "markdownDescription": "Enables the window_toggle_maximize command without any pre-configured scope."
+        },
+        {
           "description": "Denies the allow_desktop_foreground command without any pre-configured scope.",
           "type": "string",
           "const": "deny-allow-desktop-foreground",
           "markdownDescription": "Denies the allow_desktop_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_platform_chrome command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-platform-chrome",
+          "markdownDescription": "Denies the get_platform_chrome command without any pre-configured scope."
         },
         {
           "description": "Denies the hide_drag_guide command without any pre-configured scope.",
@@ -249,6 +303,12 @@
           "markdownDescription": "Denies the hide_pip_window command without any pre-configured scope."
         },
         {
+          "description": "Denies the is_pip_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-pip-open",
+          "markdownDescription": "Denies the is_pip_open command without any pre-configured scope."
+        },
+        {
           "description": "Denies the move_to_applications command without any pre-configured scope.",
           "type": "string",
           "const": "deny-move-to-applications",
@@ -259,6 +319,24 @@
           "type": "string",
           "const": "deny-open-drag-guide",
           "markdownDescription": "Denies the open_drag_guide command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_notch_tray_height command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-notch-tray-height",
+          "markdownDescription": "Denies the set_notch_tray_height command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_window_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-window-mode",
+          "markdownDescription": "Denies the set_window_mode command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_window_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-window-theme",
+          "markdownDescription": "Denies the set_window_theme command without any pre-configured scope."
         },
         {
           "description": "Denies the show_main_window command without any pre-configured scope.",
@@ -283,6 +361,24 @@
           "type": "string",
           "const": "deny-toggle-pip-window",
           "markdownDescription": "Denies the toggle_pip_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-close",
+          "markdownDescription": "Denies the window_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_minimize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-minimize",
+          "markdownDescription": "Denies the window_minimize command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_toggle_maximize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-toggle-maximize",
+          "markdownDescription": "Denies the window_toggle_maximize command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

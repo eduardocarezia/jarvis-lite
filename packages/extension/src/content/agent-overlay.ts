@@ -9,6 +9,42 @@
 
   type HighlightRect = { left: number; top: number; width: number; height: number };
   type ScrollDir = "down" | "up" | "left" | "right";
+  type CursorFlight = {
+    x0: number;
+    y0: number;
+    cx: number;
+    cy: number;
+    x1: number;
+    y1: number;
+    start: number;
+    dur: number;
+    nextTrailAt: number;
+    trailCount: number;
+    emitTrail: boolean;
+  };
+
+  // Cursor flight physics (quadratic Bézier arc, rAF-driven, interruptible)
+  const FLIGHT_MAX_LIFT = 120;
+  const FLIGHT_LIFT_RATIO = 0.28;
+  const FLIGHT_MIN_MS = 240;
+  const FLIGHT_MAX_MS = 620;
+  const FLIGHT_BASE_MS = 180;
+  const FLIGHT_MS_PER_PX = 0.35;
+  const TILT_MAX_DEG = 26;
+  const TILT_PER_PX_MS = 12;
+  const TILT_SPRING_K = 260;
+  const TILT_SPRING_C = 19;
+  const TRAIL_DOTS_PER_FLIGHT = 7;
+  const TRAIL_MAX_NODES = 8;
+  const TRAIL_LIFE_MS = 280;
+  const TRAIL_MIN_DIST = 28;
+
+  const reducedMotionQuery: MediaQueryList | null =
+    typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+  function prefersReducedMotion(): boolean {
+    return Boolean(reducedMotionQuery?.matches);
+  }
 
   let hostEl: HTMLDivElement | null = null;
   let shadowRoot: ShadowRoot | null = null;
@@ -16,6 +52,7 @@
   let highlightEl: HTMLDivElement | null = null;
   let cursorEl: HTMLDivElement | null = null;
   let cursorTagEl: HTMLSpanElement | null = null;
+  let cursorSvgEl: SVGSVGElement | null = null;
   let stopBarEl: HTMLDivElement | null = null;
   let stopLabelEl: HTMLSpanElement | null = null;
 
@@ -33,6 +70,17 @@
   let lastCursorY = Math.round(window.innerHeight * 0.42);
   let lastFeedbackAt = 0;
   let lastFeedbackLabel = "";
+
+  // Presented (on-screen) cursor position — differs from lastCursorX/Y (logical target) mid-flight
+  let presentedX = lastCursorX;
+  let presentedY = lastCursorY;
+  let cursorFlight: CursorFlight | null = null;
+  let motionRaf: number | null = null;
+  let lastMotionFrameAt = 0;
+  let cursorTilt = 0;
+  let cursorTiltVel = 0;
+  let pendingClickAt: number | null = null;
+  let trailDots: HTMLDivElement[] = [];
 
   function clearPendingTimers(): void {
     if (cursorHideTimer) {
@@ -59,6 +107,7 @@
       clearTimeout(readStepTimer);
       readStepTimer = null;
     }
+    pendingClickAt = null;
   }
 
   function applyHostVisibility(): void {
@@ -147,6 +196,25 @@
         30% { opacity: 0.92; }
         100% { opacity: 0; transform: translate(-34px, -50%) scaleX(1.15); }
       }
+      @keyframes agyTrailFade {
+        0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+        100% { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+      }
+      @keyframes agyDotBreath {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        38% { transform: scale(0.84); opacity: 0.82; }
+        62% { transform: scale(1.06); opacity: 1; }
+        80% { transform: scale(0.97); opacity: 0.94; }
+      }
+      @keyframes agyDotHalo {
+        0% { transform: scale(0.6); opacity: 0.55; }
+        70% { opacity: 0.08; }
+        100% { transform: scale(2.5); opacity: 0; }
+      }
+      @keyframes agyLabelShimmer {
+        0% { background-position: 120% 0; }
+        100% { background-position: -20% 0; }
+      }
       .agy-border {
         position: fixed;
         inset: 0;
@@ -208,15 +276,13 @@
         pointer-events: none;
         opacity: 0;
         transform: translate3d(-100px, -100px, 0);
-        transition:
-          transform 0.19s cubic-bezier(0.22, 1, 0.36, 1),
-          opacity 0.16s ease;
-        will-change: transform, opacity;
+        transition: opacity 0.16s ease;
+        /* transform is driven per-frame by requestAnimationFrame (no CSS transition).
+           No filter / will-change: opacity here: they would become a backdrop root and
+           kill the frosted glass of the badge. */
+        will-change: transform;
         display: flex;
         align-items: flex-start;
-        filter:
-          drop-shadow(0 0 9px rgba(120, 255, 226, 0.92))
-          drop-shadow(0 5px 12px rgba(5, 18, 20, 0.7));
       }
       .agy-cursor.visible {
         opacity: 1;
@@ -230,11 +296,16 @@
         width: 26px;
         height: 26px;
         transform-origin: 3px 3px;
-        transition: transform 0.11s ease;
+        rotate: 0deg;
+        transition: transform 0.11s cubic-bezier(0.32, 0.72, 0, 1);
         flex-shrink: 0;
+        filter:
+          drop-shadow(0 0 9px rgba(120, 255, 226, 0.92))
+          drop-shadow(0 5px 12px rgba(5, 18, 20, 0.7));
       }
       .agy-cursor.clicking .agy-cursor-svg {
         transform: scale(0.75);
+        transition-duration: 0.07s;
       }
       .agy-cursor.scrolling .agy-cursor-svg {
         transform: scale(0.92);
@@ -243,9 +314,15 @@
         margin-left: 4px;
         margin-top: 15px;
         padding: 3px 9px;
-        border-radius: 6px;
-        background: rgba(7, 11, 14, 0.96);
-        border: 1.5px solid #4ADE80;
+        border-radius: 7px;
+        background: rgba(14, 20, 25, 0.58);
+        -webkit-backdrop-filter: blur(20px) saturate(180%);
+        backdrop-filter: blur(20px) saturate(180%);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.18),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+          0 6px 18px rgba(0, 0, 0, 0.35);
         color: #5EEAD4;
         font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 10.5px;
@@ -256,43 +333,85 @@
         max-width: 190px;
         overflow: hidden;
         text-overflow: ellipsis;
-        box-shadow: 0 4px 16px rgba(74, 222, 128, 0.28);
+      }
+      .agy-trail-dot {
+        position: fixed;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: rgba(74, 222, 128, 0.5);
+        box-shadow: 0 0 6px rgba(74, 222, 128, 0.4);
+        pointer-events: none;
+        animation: agyTrailFade ${TRAIL_LIFE_MS}ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+      }
+      .agy-trail-dot.small {
+        width: 4px;
+        height: 4px;
       }
       .jarvis-stop-bar {
         position: fixed;
         top: 12px;
         left: 50%;
-        transform: translateX(-50%) translateY(-14px);
+        transform: translateX(-50%) translateY(-14px) scale(0.96);
+        filter: blur(6px);
         opacity: 0;
         pointer-events: none;
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 6px 8px 6px 12px;
+        padding: 5px 5px 5px 12px;
         border-radius: 999px;
-        background: rgba(7, 11, 14, 0.92);
-        -webkit-backdrop-filter: blur(14px);
-        backdrop-filter: blur(14px);
-        border: 1px solid rgba(74, 222, 128, 0.42);
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+        background: rgba(14, 20, 25, 0.58);
+        -webkit-backdrop-filter: blur(20px) saturate(180%);
+        backdrop-filter: blur(20px) saturate(180%);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.18),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+          0 10px 30px rgba(0, 0, 0, 0.35);
         color: #F0F6FA;
         font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         font-size: 12px;
         font-weight: 500;
-        transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        letter-spacing: 0.005em;
+        -webkit-font-smoothing: antialiased;
+        transition:
+          opacity 0.24s ease,
+          transform 0.36s cubic-bezier(0.32, 0.72, 0, 1),
+          filter 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+      }
+      .jarvis-stop-bar::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 55%);
+        pointer-events: none;
       }
       .jarvis-stop-bar.visible {
         opacity: 1;
-        transform: translateX(-50%) translateY(0);
+        transform: translateX(-50%) translateY(0) scale(1);
+        filter: none;
         pointer-events: auto;
       }
       .jarvis-stop-dot {
+        position: relative;
         width: 8px;
         height: 8px;
         border-radius: 50%;
         background: #4ADE80;
-        box-shadow: 0 0 10px #4ADE80;
+        box-shadow: 0 0 8px rgba(74, 222, 128, 0.75);
         flex-shrink: 0;
+        animation: agyDotBreath 2.6s ease-in-out infinite;
+      }
+      .jarvis-stop-dot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: rgba(94, 234, 212, 0.55);
+        animation: agyDotHalo 2.6s cubic-bezier(0.32, 0.72, 0, 1) infinite;
       }
       .jarvis-stop-label {
         max-width: 240px;
@@ -300,23 +419,66 @@
         text-overflow: ellipsis;
         white-space: nowrap;
         color: #F0F6FA;
+        background-image: linear-gradient(
+          100deg,
+          #F0F6FA 0%,
+          #F0F6FA 38%,
+          #D3FBE6 47%,
+          #C8F7EE 53%,
+          #F0F6FA 62%,
+          #F0F6FA 100%
+        );
+        background-size: 260% 100%;
+        background-position: 120% 0;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: agyLabelShimmer 4.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
       }
       .jarvis-stop-btn {
         appearance: none;
-        border: 1px solid rgba(248, 113, 113, 0.5);
-        background: rgba(248, 113, 113, 0.18);
-        color: #F87171;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid rgba(248, 113, 113, 0.26);
+        background: rgba(248, 113, 113, 0.16);
+        color: #FCA5A5;
         border-radius: 999px;
-        padding: 4px 12px;
+        padding: 5px 12px 5px 10px;
         font-family: inherit;
         font-size: 11.5px;
         font-weight: 600;
+        line-height: 1;
+        letter-spacing: 0.01em;
         cursor: pointer;
-        transition: background 0.14s ease, color 0.14s ease;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+        transition:
+          background-color 0.16s ease,
+          color 0.16s ease,
+          border-color 0.16s ease,
+          box-shadow 0.16s ease,
+          transform 0.16s cubic-bezier(0.32, 0.72, 0, 1);
       }
       .jarvis-stop-btn:hover {
         background: #F87171;
+        border-color: #F87171;
         color: #070B0E;
+        box-shadow: 0 4px 14px rgba(248, 113, 113, 0.32);
+      }
+      .jarvis-stop-btn:active {
+        transform: scale(0.97);
+        transition-duration: 0s;
+      }
+      .jarvis-stop-btn:focus-visible {
+        outline: 2px solid rgba(94, 234, 212, 0.75);
+        outline-offset: 2px;
+      }
+      .jarvis-stop-btn-icon {
+        width: 7px;
+        height: 7px;
+        border-radius: 1.5px;
+        background: currentColor;
+        flex-shrink: 0;
       }
       .agy-ripple {
         position: fixed;
@@ -365,6 +527,38 @@
         background: linear-gradient(90deg, rgba(120, 255, 226, 0), rgba(168, 255, 237, 0.95), rgba(92, 230, 201, 0));
         animation: agyScrollFadeLeft 0.45s ease-out forwards;
       }
+      @media (prefers-reduced-motion: reduce) {
+        .jarvis-stop-bar,
+        .jarvis-stop-bar.visible {
+          transform: translateX(-50%);
+          filter: none;
+          transition: opacity 0.2s ease;
+        }
+        .jarvis-stop-dot,
+        .jarvis-stop-dot::after {
+          animation: none;
+        }
+        .jarvis-stop-dot::after {
+          opacity: 0;
+        }
+        .jarvis-stop-label {
+          animation: none;
+          background: none;
+          -webkit-text-fill-color: #F0F6FA;
+        }
+        .jarvis-stop-btn {
+          transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+        }
+        .jarvis-stop-btn:active {
+          transform: none;
+        }
+        .agy-cursor-svg {
+          rotate: 0deg !important;
+        }
+        .agy-trail-dot {
+          display: none;
+        }
+      }
     `;
 
     borderEl = document.createElement("div");
@@ -387,6 +581,7 @@
         <path d="M4 3L23.5 11.8L14.8 14.8L11.4 24L4 3Z" fill="url(#agyCursorBlue)" stroke="#e8fffa" stroke-width="2" stroke-linejoin="round"/>
       </svg>
     `;
+    cursorSvgEl = cursorEl.querySelector<SVGSVGElement>(".agy-cursor-svg");
     cursorTagEl = document.createElement("span");
     cursorTagEl.className = "agy-cursor-tag";
     cursorTagEl.textContent = "Jarvis";
@@ -403,7 +598,11 @@
     const stopBtn = document.createElement("button");
     stopBtn.type = "button";
     stopBtn.className = "jarvis-stop-btn";
-    stopBtn.textContent = "Parar";
+    stopBtn.setAttribute("aria-label", "Parar");
+    const stopIcon = document.createElement("span");
+    stopIcon.className = "jarvis-stop-btn-icon";
+    stopIcon.setAttribute("aria-hidden", "true");
+    stopBtn.append(stopIcon, document.createTextNode("Parar"));
     stopBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -494,6 +693,220 @@
     setTimeout(() => trail.remove(), 500);
   }
 
+  function easeInOutCubic(t: number): number {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function easeInOutCubicDeriv(t: number): number {
+    return t < 0.5 ? 12 * t * t : 3 * Math.pow(-2 * t + 2, 2);
+  }
+
+  function applyCursorTransform(): void {
+    if (!cursorEl) return;
+    cursorEl.style.transform = `translate3d(${presentedX.toFixed(2)}px, ${presentedY.toFixed(2)}px, 0)`;
+    cursorSvgEl?.style.setProperty("rotate", `${cursorTilt.toFixed(2)}deg`);
+  }
+
+  function removeTrailDots(): void {
+    for (const dot of trailDots) dot.remove();
+    trailDots = [];
+    if (shadowRoot) {
+      for (const node of shadowRoot.querySelectorAll(".agy-trail-dot")) node.remove();
+    }
+  }
+
+  function spawnTrailDot(x: number, y: number, index: number): void {
+    if (!isOverlayActive || !shadowRoot) return;
+    const dot = document.createElement("div");
+    dot.className = index % 2 === 0 ? "agy-trail-dot" : "agy-trail-dot small";
+    // Anchor on the arrow tip (path starts at ~4,3 of the 26px SVG)
+    dot.style.left = `${(x + 4).toFixed(1)}px`;
+    dot.style.top = `${(y + 3).toFixed(1)}px`;
+    shadowRoot.insertBefore(dot, cursorEl);
+    trailDots.push(dot);
+    while (trailDots.length > TRAIL_MAX_NODES) {
+      trailDots.shift()?.remove();
+    }
+    setTimeout(() => {
+      dot.remove();
+      trailDots = trailDots.filter((d) => d !== dot);
+    }, TRAIL_LIFE_MS + 30);
+  }
+
+  function stopCursorMotion(): void {
+    if (motionRaf !== null) {
+      cancelAnimationFrame(motionRaf);
+      motionRaf = null;
+    }
+    cursorFlight = null;
+    cursorTilt = 0;
+    cursorTiltVel = 0;
+    cursorSvgEl?.style.setProperty("rotate", "0deg");
+    removeTrailDots();
+  }
+
+  function ensureMotionLoop(): void {
+    if (motionRaf !== null) return;
+    lastMotionFrameAt = performance.now();
+    motionRaf = requestAnimationFrame(stepCursorMotion);
+  }
+
+  function stepCursorMotion(now: number): void {
+    motionRaf = null;
+    if (!cursorEl) return;
+    const dt = Math.min(0.032, Math.max(0.001, (now - lastMotionFrameAt) / 1000));
+    lastMotionFrameAt = now;
+
+    let targetTilt = 0;
+    let landed = false;
+    const f = cursorFlight;
+    if (f) {
+      const raw = Math.min(1, Math.max(0, (now - f.start) / f.dur));
+      const t = easeInOutCubic(raw);
+      const u = 1 - t;
+      presentedX = u * u * f.x0 + 2 * u * t * f.cx + t * t * f.x1;
+      presentedY = u * u * f.y0 + 2 * u * t * f.cy + t * t * f.y1;
+
+      // Lean into the tangent of the arc: horizontal velocity (px/ms) drives the tilt
+      const dxdt = 2 * u * (f.cx - f.x0) + 2 * t * (f.x1 - f.cx);
+      const vx = (dxdt * easeInOutCubicDeriv(raw)) / f.dur;
+      targetTilt = Math.max(-TILT_MAX_DEG, Math.min(TILT_MAX_DEG, vx * TILT_PER_PX_MS));
+
+      if (f.emitTrail) {
+        while (raw >= f.nextTrailAt && f.trailCount < TRAIL_DOTS_PER_FLIGHT) {
+          spawnTrailDot(presentedX, presentedY, f.trailCount);
+          f.trailCount += 1;
+          f.nextTrailAt += 1 / (TRAIL_DOTS_PER_FLIGHT + 1);
+        }
+      }
+
+      if (raw >= 1) {
+        presentedX = f.x1;
+        presentedY = f.y1;
+        cursorFlight = null;
+        landed = true;
+      }
+    }
+
+    // Damped spring on tilt: follows the tangent in flight, settles back to 0 on landing
+    const acc = TILT_SPRING_K * (targetTilt - cursorTilt) - TILT_SPRING_C * cursorTiltVel;
+    cursorTiltVel += acc * dt;
+    cursorTilt += cursorTiltVel * dt;
+    cursorTilt = Math.max(-TILT_MAX_DEG, Math.min(TILT_MAX_DEG, cursorTilt));
+
+    const settled = !cursorFlight && Math.abs(cursorTilt) < 0.05 && Math.abs(cursorTiltVel) < 0.05;
+    if (settled) {
+      cursorTilt = 0;
+      cursorTiltVel = 0;
+    }
+    applyCursorTransform();
+
+    if (landed) onCursorLanded();
+    if (!settled && isOverlayActive) {
+      motionRaf = requestAnimationFrame(stepCursorMotion);
+    }
+  }
+
+  /** Starts (or re-targets) a flight from the CURRENT presented position. Returns flight duration in ms. */
+  function flyCursorTo(x1: number, y1: number): number {
+    const active = cursorFlight;
+    if (active && Math.abs(active.x1 - x1) < 1 && Math.abs(active.y1 - y1) < 1) {
+      // Same destination already in flight: keep the current arc instead of restarting the easing
+      return Math.max(0, active.start + active.dur - performance.now());
+    }
+    const x0 = presentedX;
+    const y0 = presentedY;
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    if (dist < 1.5) {
+      cursorFlight = null;
+      presentedX = x1;
+      presentedY = y1;
+      applyCursorTransform();
+      if (Math.abs(cursorTilt) > 0.05 || Math.abs(cursorTiltVel) > 0.05) ensureMotionLoop();
+      return 0;
+    }
+    const lift = Math.min(FLIGHT_MAX_LIFT, dist * FLIGHT_LIFT_RATIO);
+    const midX = (x0 + x1) / 2;
+    const midY = (y0 + y1) / 2;
+    // Arc apex sits at (midY + cy) / 2 — keep it on-screen (>= 4px from top)
+    const cy = Math.max(midY - lift, 8 - midY);
+    const dur = Math.max(FLIGHT_MIN_MS, Math.min(FLIGHT_MAX_MS, FLIGHT_BASE_MS + dist * FLIGHT_MS_PER_PX));
+    cursorFlight = {
+      x0,
+      y0,
+      cx: midX,
+      cy,
+      x1,
+      y1,
+      start: performance.now(),
+      dur,
+      nextTrailAt: 1 / (TRAIL_DOTS_PER_FLIGHT + 1),
+      trailCount: 0,
+      emitTrail: dist >= TRAIL_MIN_DIST,
+    };
+    ensureMotionLoop();
+    return dur;
+  }
+
+  /** Reduced motion: short opacity cross-fade at the new spot, no arc / tilt / trail. */
+  function teleportCursor(x: number, y: number, wasVisible: boolean): void {
+    if (!cursorEl) return;
+    stopCursorMotion();
+    const moved = Math.hypot(x - presentedX, y - presentedY) > 2;
+    presentedX = x;
+    presentedY = y;
+    applyCursorTransform();
+    if (moved && wasVisible && typeof cursorEl.animate === "function") {
+      cursorEl.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
+    }
+  }
+
+  function fireClickNow(): void {
+    if (!isOverlayActive || !cursorEl) return;
+    if (clickReleaseTimer) clearTimeout(clickReleaseTimer);
+    const x = Math.round(presentedX);
+    const y = Math.round(presentedY);
+    cursorEl.classList.add("clicking");
+    triggerClickRipple(x, y, false);
+    clickReleaseTimer = setTimeout(() => {
+      clickReleaseTimer = null;
+      cursorEl?.classList.remove("clicking");
+    }, 160);
+  }
+
+  function tryFirePendingClick(): void {
+    clickDelayTimer = null;
+    if (pendingClickAt === null) return;
+    if (!isOverlayActive || !cursorEl) {
+      pendingClickAt = null;
+      return;
+    }
+    // Still flying (possibly re-targeted): the landing will fire it at the final spot
+    if (cursorFlight) return;
+    const remaining = pendingClickAt - performance.now();
+    if (remaining > 1) {
+      clickDelayTimer = setTimeout(tryFirePendingClick, remaining);
+      return;
+    }
+    pendingClickAt = null;
+    fireClickNow();
+  }
+
+  function scheduleClick(delayMs: number): void {
+    if (clickDelayTimer) clearTimeout(clickDelayTimer);
+    if (clickReleaseTimer) {
+      clearTimeout(clickReleaseTimer);
+      clickReleaseTimer = null;
+    }
+    const delay = Math.max(0, delayMs);
+    pendingClickAt = performance.now() + delay;
+    clickDelayTimer = setTimeout(tryFirePendingClick, delay);
+  }
+
+  function onCursorLanded(): void {
+    if (pendingClickAt !== null && !clickDelayTimer) tryFirePendingClick();
+  }
+
   function moveCursor(
     x: number,
     y: number,
@@ -501,9 +914,9 @@
     clickEffect = false,
     rect?: HighlightRect,
     clickDelayMs = 170,
-  ): void {
+  ): number {
     activateOverlayIfNeeded(actionLabel);
-    if (!cursorEl || !cursorTagEl) return;
+    if (!cursorEl || !cursorTagEl) return 0;
 
     if (readStepTimer) {
       clearTimeout(readStepTimer);
@@ -511,13 +924,15 @@
     }
 
     const { x: clampedX, y: clampedY } = clampCoords(x, y);
+    const wasVisible = cursorEl.classList.contains("visible");
 
-    if (!cursorEl.classList.contains("visible")) {
+    if (!wasVisible) {
+      // Re-appear at the last logical position, then fly to the new target
+      stopCursorMotion();
       const start = clampCoords(lastCursorX, lastCursorY);
-      cursorEl.style.transition = "none";
-      cursorEl.style.transform = `translate3d(${start.x}px, ${start.y}px, 0)`;
-      void cursorEl.offsetWidth;
-      cursorEl.style.transition = "";
+      presentedX = start.x;
+      presentedY = start.y;
+      applyCursorTransform();
     }
 
     lastCursorX = clampedX;
@@ -527,29 +942,25 @@
     const vw = window.innerWidth || 1280;
     cursorEl.classList.toggle("flip-left", clampedX > vw - 185);
     cursorEl.classList.add("visible");
-    cursorEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+
+    let landingMs = 0;
+    if (prefersReducedMotion()) {
+      teleportCursor(clampedX, clampedY, wasVisible);
+    } else {
+      landingMs = flyCursorTo(clampedX, clampedY);
+    }
 
     if (rect) {
       showHighlightBox(rect);
     }
 
     if (clickEffect) {
-      if (clickDelayTimer) clearTimeout(clickDelayTimer);
-      if (clickReleaseTimer) clearTimeout(clickReleaseTimer);
-      const delay = Math.max(0, clickDelayMs);
-      clickDelayTimer = setTimeout(() => {
-        clickDelayTimer = null;
-        if (!isOverlayActive || !cursorEl) return;
-        cursorEl.classList.add("clicking");
-        triggerClickRipple(clampedX, clampedY, false);
-        clickReleaseTimer = setTimeout(() => {
-          clickReleaseTimer = null;
-          cursorEl?.classList.remove("clicking");
-        }, 160);
-      }, delay);
+      // Click lands with the cursor: max(flight duration, requested delay), at the final position
+      scheduleClick(Math.max(clickDelayMs, landingMs));
     }
 
     scheduleCursorIdleFade();
+    return landingMs;
   }
 
   function animateScroll(
@@ -635,12 +1046,12 @@
     const p2x = Math.round(vw * 0.62);
     const p2y = Math.round(vh * 0.44);
 
-    moveCursor(p1x, p1y, label, false);
+    const firstLandingMs = moveCursor(p1x, p1y, label, false);
     readStepTimer = setTimeout(() => {
       readStepTimer = null;
       if (!isOverlayActive) return;
       moveCursor(p2x, p2y, label, false);
-    }, 220);
+    }, Math.max(220, firstLandingMs + 60));
   }
 
   function showCursorFeedback(label: string): void {
@@ -682,6 +1093,7 @@
     } else {
       isOverlayActive = false;
       clearPendingTimers();
+      stopCursorMotion();
       if (!hostEl) return;
       borderEl?.classList.remove("active");
       stopBarEl?.classList.remove("visible");
@@ -689,7 +1101,7 @@
       highlightEl?.classList.remove("visible");
       // Remove any transient ripple or scroll trail nodes immediately
       if (shadowRoot) {
-        for (const node of shadowRoot.querySelectorAll(".agy-ripple, .agy-scroll-trail")) {
+        for (const node of shadowRoot.querySelectorAll(".agy-ripple, .agy-scroll-trail, .agy-trail-dot")) {
           node.remove();
         }
       }

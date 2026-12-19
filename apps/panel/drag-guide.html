@@ -4,16 +4,50 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Arraste o Jarvis para as Permissões</title>
+  <script>
+    // Theme before first paint: localStorage("jarvis.theme") shared with the panel, else prefers-color-scheme
+    (function () {
+      var t = "dark";
+      try { t = localStorage.getItem("jarvis.theme") || "dark"; } catch (e) {}
+      if (t === "system") t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #070B0E;
-      --surface: #0E1419;
-      --hairline: rgba(255, 255, 255, 0.14);
+    :root,
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --glass: rgba(7, 11, 14, 0.42);
+      --rim: rgba(255, 255, 255, 0.16);
+      --hairline: rgba(255, 255, 255, 0.10);
+      --control: rgba(255, 255, 255, 0.07);
+      --control-hover: rgba(255, 255, 255, 0.12);
+      --tile: rgba(255, 255, 255, 0.05);
+      --tile-hover: rgba(255, 255, 255, 0.10);
       --text: #F0F6FA;
       --muted: #94A3B8;
-      --emerald: #4ADE80;
-      --mint: #5EEAD4;
+      --accent: #4ADE80;
+      --accent-ink: #070B0E;
+      --eyebrow: #5EEAD4;
       --amber: #FBBF24;
+      --solid: #0B1115;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --glass: rgba(248, 247, 244, 0.52);
+      --rim: rgba(255, 255, 255, 0.88);
+      --hairline: rgba(15, 23, 42, 0.10);
+      --control: rgba(255, 255, 255, 0.62);
+      --control-hover: rgba(255, 255, 255, 0.86);
+      --tile: rgba(255, 255, 255, 0.55);
+      --tile-hover: rgba(255, 255, 255, 0.80);
+      --text: #070B0E;
+      --muted: #475569;
+      --accent: #047857;
+      --accent-ink: #FFFFFF;
+      --eyebrow: #059669;
+      --amber: #B45309;
+      --solid: #F8F7F4;
     }
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
@@ -26,51 +60,56 @@
       font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       overflow: hidden;
     }
+    /* ONE squircle: the native window is already masked to 20px + vibrancy; the panel only tints it.
+       No outer border, no drop shadow (AppKit draws the squircle shadow) -> zero square/rounded overlap. */
     .panel {
-      width: 100%;
-      height: 100%;
-      background: rgba(7, 11, 14, 0.97);
-      border: 1px solid rgba(74, 222, 128, 0.55);
-      border-radius: 16px;
+      position: absolute;
+      inset: 0;
+      background: var(--glass);
+      border-radius: 20px;
+      box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--hairline);
       padding: 14px 16px;
       display: flex;
       align-items: center;
       gap: 16px;
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78);
-      position: relative;
     }
     .drag-tile {
       width: 96px;
       height: 112px;
       flex-shrink: 0;
-      border-radius: 16px;
-      background: linear-gradient(145deg, #131E26, #0A1015);
-      border: 2px dashed rgba(74, 222, 128, 0.8);
+      border-radius: 14px;
+      background: var(--tile);
+      border: 1.5px dashed color-mix(in srgb, var(--accent) 72%, transparent);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 6px;
       cursor: grab;
-      box-shadow: 0 0 26px rgba(74, 222, 128, 0.24);
-      transition: transform 0.16s ease, border-color 0.16s ease;
+      transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.16s ease, background 0.16s ease;
     }
     .drag-tile:hover {
-      transform: translateY(-2px) scale(1.03);
-      border-color: var(--emerald);
+      transform: translateY(-1px);
+      background: var(--tile-hover);
+      border-color: var(--accent);
     }
-    .drag-tile:active { cursor: grabbing; transform: scale(0.96); }
+    .drag-tile:active { cursor: grabbing; transform: scale(0.97); }
     .drag-tile img {
       width: 56px;
       height: 56px;
       object-fit: contain;
       pointer-events: none;
+      animation: lift 2.2s ease-in-out infinite;
+    }
+    @keyframes lift {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2.5px); }
     }
     .drag-tile span {
       font-family: "Geist Mono", ui-monospace, monospace;
       font-size: 10px;
       font-weight: 600;
-      color: var(--emerald);
+      color: var(--accent);
       letter-spacing: 0.02em;
     }
     .body {
@@ -92,24 +131,31 @@
       font-size: 10px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: var(--mint);
+      color: var(--eyebrow);
     }
     .close-btn {
       -webkit-app-region: no-drag;
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
       border: 1px solid var(--hairline);
-      background: transparent;
+      background: var(--control);
       color: var(--muted);
-      border-radius: 6px;
-      padding: 2px 7px;
-      font-size: 11px;
+      border-radius: 50%;
+      padding: 0;
+      font-size: 10px;
       cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
     }
-    .close-btn:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.3); }
+    .close-btn:hover { color: var(--text); background: var(--control-hover); }
+    .close-btn:active { transform: scale(0.94); }
     h1 {
       margin: 0;
       font-size: 14px;
       font-weight: 600;
       line-height: 1.25;
+      letter-spacing: -0.01em;
     }
     p {
       margin: 0;
@@ -117,6 +163,7 @@
       color: var(--muted);
       line-height: 1.38;
     }
+    p strong { color: var(--text); font-weight: 600; }
     .footer {
       display: flex;
       align-items: center;
@@ -127,7 +174,7 @@
       flex: 1;
       padding: 5px 9px;
       border-radius: 8px;
-      background: var(--surface);
+      background: var(--control);
       border: 1px solid var(--hairline);
       font-family: "Geist Mono", ui-monospace, monospace;
       font-size: 10.5px;
@@ -137,13 +184,13 @@
       text-overflow: ellipsis;
     }
     .status.granted {
-      border-color: rgba(74, 222, 128, 0.55);
-      background: rgba(74, 222, 128, 0.14);
-      color: var(--emerald);
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--accent);
     }
     .btn {
       border: 1px solid var(--hairline);
-      background: var(--surface);
+      background: var(--control);
       color: var(--text);
       border-radius: 8px;
       padding: 5px 10px;
@@ -151,12 +198,22 @@
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
+      transition: background 0.14s ease, transform 0.1s ease;
     }
+    .btn:hover { background: var(--control-hover); }
+    .btn:active { transform: scale(0.97); }
     .btn-primary {
       border: none;
-      background: var(--emerald);
-      color: #070B0E;
+      background: var(--accent);
+      color: var(--accent-ink);
       font-weight: 600;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .drag-tile img { animation: none; }
+      .drag-tile, .btn, .close-btn { transition: none; }
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      .panel { background: var(--solid); }
     }
   </style>
 </head>
@@ -249,6 +306,17 @@
       setTimeout(poll, 1000);
     }
     poll();
+
+    // Live theme sync (panel writes localStorage "jarvis.theme"; "system" follows the OS)
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    function applyTheme() {
+      let t = "dark";
+      try { t = localStorage.getItem("jarvis.theme") || "dark"; } catch {}
+      if (t === "system") t = mq.matches ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
+    }
+    window.addEventListener("storage", (e) => { if (e.key === "jarvis.theme") applyTheme(); });
+    mq.addEventListener("change", applyTheme);
   </script>
 </body>
 </html>

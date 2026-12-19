@@ -1,473 +1,590 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
     <title>Jarvis</title>
     <link rel="icon" type="image/png" href="/assets/app-icon.png" />
+    <script>
+      // Tema aplicado antes da primeira pintura (sem flash). Padrão: Escuro.
+      (function () {
+        var root = document.documentElement;
+        var pref = "dark";
+        try {
+          var saved = localStorage.getItem("jarvis.theme");
+          if (saved === "light" || saved === "system" || saved === "dark") pref = saved;
+        } catch (e) {}
+        var dark = true;
+        try {
+          dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        } catch (e) {}
+        root.setAttribute("data-theme-pref", pref);
+        root.setAttribute("data-theme", pref === "system" ? (dark ? "dark" : "light") : pref);
+        var ua = navigator.userAgent || "";
+        root.setAttribute("data-platform", /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "macos" : "web");
+      })();
+    </script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
-        <div class="brand">
-          <img class="brand-logo" src="/assets/app-icon.png" alt="Jarvis" />
-          <div class="brand-heading">
-            <h1>Jarvis</h1>
-            <span class="status-inline" id="global-status" aria-live="polite">
-              <span id="global-dot" class="dot"></span>
-              <span id="global-status-text">Verificando...</span>
-            </span>
-          </div>
+    <div id="app" class="app is-booting" data-mode="setup">
+      <div class="atmos-glow" aria-hidden="true"></div>
+
+      <!-- TITLEBAR INTEGRADA (frameless, 44px) -->
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="tb-brand" data-tauri-drag-region>
+          <img class="tb-logo" src="/assets/app-icon.png" alt="" data-tauri-drag-region />
+          <span class="tb-name" data-tauri-drag-region>Jarvis</span>
+          <span class="status-inline" id="global-status" aria-live="polite" data-tauri-drag-region>
+            <span id="global-dot" class="dot"></span>
+            <span id="global-status-text" data-tauri-drag-region>Verificando...</span>
+          </span>
         </div>
 
-        <div class="topbar-actions">
-          <button id="btn-open-pip-top" class="btn-ghost btn-sm" type="button" title="Abrir Mini-TV ao vivo">Mini-TV</button>
-          <button id="btn-panic-top" class="btn-stop btn-sm" type="button" title="Parar todas as automações agora">Parar</button>
+        <div class="tb-spacer" data-tauri-drag-region></div>
+
+        <div class="tb-actions">
+          <button id="btn-theme" class="tb-btn tb-icon" type="button" title="Tema: Escuro" aria-label="Alternar tema">
+            <span id="btn-theme-glyph" aria-hidden="true">☾</span>
+          </button>
+          <button id="btn-mode" class="tb-btn" type="button" title="Alternar para o modo Compacto (⌘M)">Compacto</button>
+          <button id="btn-open-pip-top" class="tb-btn setup-only" type="button" title="Abrir Mini-TV ao vivo (⌘T)">Mini-TV</button>
+          <button id="btn-panic-top" class="btn-stop btn-sm setup-only" type="button" title="Parar todas as automações agora">Parar</button>
+        </div>
+
+        <div class="win-controls" aria-label="Controles da janela">
+          <span class="win-sep" aria-hidden="true"></span>
+          <button id="win-min" class="win-btn" type="button" title="Minimizar" aria-label="Minimizar">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7" /></svg>
+          </button>
+          <button id="win-close" class="win-btn win-close" type="button" title="Ocultar o Jarvis (continua ativo no Notch)" aria-label="Fechar">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg>
+          </button>
         </div>
       </header>
 
-      <nav class="stepper-bar" role="tablist" aria-label="Configuração do Jarvis">
-        <div class="stepper-track">
-          <button class="step-tab active" data-step="pc" role="tab" aria-selected="true" type="button">
-            <span class="step-circle" id="num-pc">1</span>
-            <span class="step-label">PC</span>
-          </button>
-          <span class="step-connector" data-after="pc" aria-hidden="true"></span>
+      <!-- ================= MODO SETUP ================= -->
+      <div class="view view-setup" id="view-setup">
+        <div class="atmos">
+          <div class="atmos-row">
+            <div class="orb orb-md" id="orb-setup" data-state="idle" aria-hidden="true">
+              <span class="orb-halo"></span>
+              <img class="orb-logo" src="/assets/app-icon.png" alt="" />
+            </div>
+            <div class="atmos-copy">
+              <div class="atmos-title">Configure o Jarvis</div>
+              <div class="atmos-sub mono" id="step-progress-label">Passo 1 de 4 · PC</div>
+            </div>
+            <button class="step-review" data-step="recordings" type="button" title="Revisão de ações (⌘5)">
+              Revisão
+              <span id="rec-count-badge" class="count-badge hidden">0</span>
+            </button>
+          </div>
 
-          <button class="step-tab" data-step="mcp" role="tab" aria-selected="false" type="button">
-            <span class="step-circle" id="num-mcp">2</span>
-            <span class="step-label">Sua IA</span>
-          </button>
-          <span class="step-connector" data-after="mcp" aria-hidden="true"></span>
-
-          <button class="step-tab" data-step="chrome" role="tab" aria-selected="false" type="button">
-            <span class="step-circle" id="num-chrome">3</span>
-            <span class="step-label">Chrome</span>
-          </button>
-          <span class="step-connector" data-after="chrome" aria-hidden="true"></span>
-
-          <button class="step-tab" data-step="whatsapp" role="tab" aria-selected="false" type="button">
-            <span class="step-circle" id="num-wa">4</span>
-            <span class="step-label">WhatsApp</span>
-          </button>
+          <nav class="dashes" role="tablist" aria-label="Passos da configuração do Jarvis">
+            <button class="step-dash active" data-step="pc" role="tab" aria-selected="true" type="button" title="Passo 1 · PC (⌘1)">
+              <span class="dash-bar"></span>
+              <span class="dash-label">PC</span>
+            </button>
+            <button class="step-dash" data-step="mcp" role="tab" aria-selected="false" type="button" title="Passo 2 · Sua IA (⌘2)">
+              <span class="dash-bar"></span>
+              <span class="dash-label">Sua IA</span>
+            </button>
+            <button class="step-dash" data-step="chrome" role="tab" aria-selected="false" type="button" title="Passo 3 · Chrome (⌘3)">
+              <span class="dash-bar"></span>
+              <span class="dash-label">Chrome</span>
+            </button>
+            <button class="step-dash" data-step="whatsapp" role="tab" aria-selected="false" type="button" title="Passo 4 · WhatsApp (⌘4)">
+              <span class="dash-bar"></span>
+              <span class="dash-label">WhatsApp</span>
+            </button>
+          </nav>
         </div>
 
-        <span class="stepper-divider" aria-hidden="true"></span>
-
-        <button class="step-tab step-tab-secondary" data-step="recordings" role="tab" aria-selected="false" type="button">
-          <span class="step-label">Revisão</span>
-          <span id="rec-count-badge" class="count-badge hidden">0</span>
-        </button>
-      </nav>
-
-      <main class="content">
-        <!-- PASSO 1: PERMISSÕES DO PC -->
-        <section id="panel-pc" class="panel active" role="tabpanel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <div class="eyebrow">PASSO 1 DE 4</div>
-                <h2>Permissões do PC</h2>
-                <p class="desc">
-                  O Jarvis precisa dessas duas liberações do sistema para agir em outros aplicativos sem atrapalhar o que você está fazendo.
-                </p>
-              </div>
-              <span id="pc-state-pill" class="state-tag">Verificando</span>
-            </div>
-
-            <div id="translocation-banner" class="alert-banner hidden">
-              <div>
-                <strong>Mova para Aplicativos:</strong> o Jarvis foi aberto direto do instalador. Mova para <code>/Applications</code> antes de liberar as permissões.
-              </div>
-              <button id="btn-move-apps" class="btn-primary btn-sm" type="button">Mover para Aplicativos</button>
-            </div>
-
-            <div id="approval-banner" class="alert-banner hidden">
-              <div>
-                <strong>Confirmação pendente:</strong> <span id="approval-banner-text"></span>
-              </div>
-              <div class="inline-actions">
-                <button id="btn-approve-lease" class="btn-primary btn-sm" type="button">Aprovar (15 min)</button>
-                <button id="btn-approve-once" class="btn-ghost btn-sm" type="button">Só desta vez</button>
-                <button id="btn-approve-deny" class="btn-danger btn-sm" type="button">Recusar</button>
-              </div>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div id="pc-permissions-list" class="list-rows"></div>
-
-            <div class="hairline"></div>
-
-            <div class="list-rows compact-rows">
-              <div class="list-row">
-                <div class="row-meta">
-                  <div class="row-title">Permitir controle do PC</div>
-                  <div class="row-sub">Terminais e cofres de senha ficam sempre protegidos automaticamente.</div>
-                </div>
-                <label class="switch">
-                  <input id="toggle-desktop-control" type="checkbox" checked />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="list-row">
-                <div class="row-meta">
-                  <div class="row-title">Gravar ações para revisão</div>
-                  <div class="row-sub">Salva um resumo local para você conferir o que o Jarvis fez depois.</div>
-                </div>
-                <label class="switch">
-                  <input id="toggle-rec-enabled-pc" type="checkbox" checked />
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-
-            <div class="hairline"></div>
-
-            <details class="disclosure">
-              <summary class="disclosure-summary">Opções de permissões</summary>
-              <div class="disclosure-body">
-                <div class="inline-actions">
-                  <button id="btn-refresh-pc" class="btn-ghost btn-sm" type="button">Verificar novamente</button>
-                  <button id="btn-reset-ax" class="btn-ghost btn-sm" data-reset-perm="accessibility" type="button">Resetar Acessibilidade</button>
-                  <button id="btn-reset-sr" class="btn-ghost btn-sm" data-reset-perm="screen_recording" type="button">Resetar Gravação de Tela</button>
-                </div>
-              </div>
-            </details>
-
-            <div class="step-footer">
-              <span id="pc-footer-note" class="footer-note"></span>
-              <div class="footer-actions">
-                <button id="btn-next-pc" class="btn-primary" data-step-jump="mcp" type="button">Continuar →</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- PASSO 2: CONECTAR SUA IA -->
-        <section id="panel-mcp" class="panel" role="tabpanel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <div class="eyebrow">PASSO 2 DE 4</div>
-                <h2>Conectar sua IA</h2>
-                <p class="desc">
-                  Escolha o assistente de IA que você usa neste computador para conectá-lo ao Jarvis com um clique.
-                </p>
-              </div>
-              <span id="mcp-live-pill" class="state-tag">Aguardando IA</span>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div id="mcp-clients-list" class="list-rows"></div>
-
-            <details id="mcp-other-clients-wrap" class="disclosure hidden">
-              <summary id="mcp-other-clients-summary" class="disclosure-summary">Outras IAs suportadas</summary>
-              <div class="disclosure-body">
-                <div id="mcp-other-clients-list" class="list-rows"></div>
-              </div>
-            </details>
-
-            <div id="setup-prompt-msg" class="ok-msg"></div>
-
-            <div class="hairline"></div>
-
-            <details class="disclosure">
-              <summary class="disclosure-summary">Usa outra IA ou prefere configurar manualmente?</summary>
-              <div class="disclosure-body">
-                <div class="row-between">
-                  <div>
-                    <div class="field-title">Prompt guiado para outra IA</div>
-                    <p class="desc-sm">Cole na sua IA depois de conectar para ela configurar o Chrome automaticamente.</p>
-                  </div>
-                  <button id="btn-copy-setup-prompt" class="btn-ghost btn-sm" type="button">Copiar prompt</button>
-                </div>
-                <pre id="setup-prompt-pre" class="code-box mono"></pre>
-
-                <div class="hairline"></div>
-
+        <main class="content" id="setup-content">
+          <!-- PASSO 1: PERMISSÕES DO PC -->
+          <section id="panel-pc" class="panel active" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
                 <div>
-                  <label class="field-label" for="input-mcp-url">Endereço MCP local (HTTP)</label>
-                  <div class="inline-form">
-                    <input id="input-mcp-url" class="input mono" type="text" readonly />
-                    <button id="btn-copy-mcp-url" class="btn-ghost btn-sm" type="button">Copiar URL</button>
-                  </div>
+                  <h2>Permissões do PC</h2>
+                  <p class="desc">
+                    O Jarvis precisa dessas duas liberações do sistema para agir em outros aplicativos sem atrapalhar o que você está fazendo.
+                  </p>
                 </div>
+                <span id="pc-state-pill" class="state-tag">Verificando</span>
+              </div>
 
+              <div id="translocation-banner" class="alert-banner hidden">
                 <div>
-                  <label class="field-label">Configuração JSON (stdio)</label>
-                  <pre id="stdio-snippet" class="code-box mono"></pre>
+                  <strong>Mova para Aplicativos:</strong> o Jarvis foi aberto direto do instalador. Mova para <code>/Applications</code> antes de liberar as permissões.
                 </div>
+                <button id="btn-move-apps" class="btn-primary btn-sm" type="button">Mover para Aplicativos</button>
               </div>
-            </details>
 
-            <div class="step-footer">
-              <button class="btn-ghost" data-step-jump="pc" type="button">← Voltar</button>
-              <div class="footer-actions">
-                <button id="btn-skip-mcp" class="btn-link" data-step-jump="chrome" type="button">Pular por enquanto</button>
-                <button id="btn-next-mcp" class="btn-primary" data-step-jump="chrome" type="button">Continuar →</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- PASSO 3: GOOGLE CHROME -->
-        <section id="panel-chrome" class="panel" role="tabpanel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <div class="eyebrow">PASSO 3 DE 4</div>
-                <h2>Google Chrome</h2>
-                <p class="desc">
-                  Ative a extensão no seu Chrome real para sua IA navegar nas suas abas mantendo seus logins.
-                </p>
-              </div>
-              <span id="chrome-state-pill" class="state-tag">Aguardando</span>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div class="chrome-hero">
-              <div class="chrome-hero-copy">
-                <div class="row-title" id="chrome-hero-title">Ativação automática em 1 clique</div>
-                <p class="desc-sm" id="chrome-harness-hint">
-                  Escolha seu assistente pronto abaixo e clique para instalar a extensão no Chrome automaticamente.
-                </p>
-              </div>
-              <div class="chrome-hero-controls">
-                <select id="select-chrome-harness" class="select" aria-label="Assistente para configurar o Chrome"></select>
-                <button id="btn-auto-install-chrome" class="btn-primary" type="button">Ativar no Chrome</button>
-              </div>
-            </div>
-
-            <div id="chrome-install-live" class="install-live hidden">
-              <div class="row-between">
-                <span id="chrome-install-status" class="state-tag state-amber">Executando...</span>
+              <div id="approval-banner" class="alert-banner hidden">
+                <div>
+                  <strong>Confirmação pendente:</strong> <span id="approval-banner-text"></span>
+                </div>
                 <div class="inline-actions">
-                  <button id="btn-install-open-pip" class="btn-ghost btn-sm" type="button">Ver na Mini-TV</button>
-                  <button id="btn-install-cancel" class="btn-danger btn-sm" type="button">Parar</button>
-                  <button id="btn-install-close-live" class="btn-ghost btn-sm hidden" type="button">Fechar</button>
+                  <button id="btn-approve-lease" class="btn-primary btn-sm" type="button">Aprovar (15 min)</button>
+                  <button id="btn-approve-once" class="btn-ghost btn-sm" type="button">Só desta vez</button>
+                  <button id="btn-approve-deny" class="btn-danger btn-sm" type="button">Recusar</button>
                 </div>
               </div>
-              <pre id="chrome-install-log" class="code-box mono"></pre>
-            </div>
 
-            <div id="chrome-install-msg" class="ok-msg"></div>
+              <div class="hairline"></div>
 
-            <div class="hairline"></div>
+              <div id="pc-permissions-list" class="list-rows"></div>
 
-            <details class="disclosure">
-              <summary class="disclosure-summary">Opções avançadas e modo manual</summary>
-              <div class="disclosure-body">
-                <div class="row-between">
-                  <div>
-                    <div class="field-title">Instalação manual da extensão</div>
-                    <p class="desc-sm mono" id="ext-dir-label"></p>
+              <div class="hairline"></div>
+
+              <div class="list-rows compact-rows">
+                <div class="list-row">
+                  <div class="row-meta">
+                    <div class="row-title">Permitir controle do PC</div>
+                    <div class="row-sub">Terminais e cofres de senha ficam sempre protegidos automaticamente.</div>
                   </div>
-                  <div class="inline-actions">
-                    <button id="btn-open-chrome-ext" class="btn-ghost btn-sm" type="button">Abrir chrome://extensions</button>
-                    <button id="btn-reveal-ext" class="btn-ghost btn-sm" type="button">Abrir pasta</button>
-                    <button id="btn-copy-chrome-prompt" class="btn-ghost btn-sm" type="button">Copiar prompt p/ outra IA</button>
-                  </div>
-                </div>
-
-                <div class="hairline"></div>
-
-                <div class="row-between">
-                  <div>
-                    <div class="field-title">Assistentes e bridges da Sidebar</div>
-                    <p class="desc-sm">Lista completa de harnesses locais e protocolo para criar novos.</p>
-                  </div>
-                  <div class="inline-actions">
-                    <button id="btn-copy-bridge-prompt" class="btn-ghost btn-sm" type="button">Copiar protocolo p/ criar bridge</button>
-                    <button id="btn-reveal-bridges" class="btn-ghost btn-sm" type="button">Abrir pasta bridges/</button>
-                  </div>
-                </div>
-                <div id="bridges-list" class="list-rows"></div>
-                <div id="bridge-msg" class="ok-msg"></div>
-
-                <div class="hairline"></div>
-
-                <div class="row-between">
-                  <div>
-                    <div class="field-title">Proteção de sites (bancos bloqueados por padrão)</div>
-                    <p class="desc-sm">Um domínio por linha. Execução de JavaScript vem desligada por segurança.</p>
-                  </div>
-                  <label class="checkbox-inline">
-                    <input id="check-allow-js" type="checkbox" />
-                    <span>Permitir JS</span>
+                  <label class="switch">
+                    <input id="toggle-desktop-control" type="checkbox" checked />
+                    <span class="slider"></span>
                   </label>
                 </div>
-                <textarea id="ta-denylist" class="textarea mono" rows="4"></textarea>
-                <div class="action-row">
-                  <button id="btn-save-perms" class="btn-ghost btn-sm" type="button">Salvar proteção</button>
-                  <span id="perms-saved-msg" class="ok-msg"></span>
-                </div>
-              </div>
-            </details>
 
-            <div class="step-footer">
-              <button class="btn-ghost" data-step-jump="mcp" type="button">← Voltar</button>
-              <div class="footer-actions">
-                <button id="btn-skip-chrome" class="btn-link" data-step-jump="whatsapp" type="button">Pular por enquanto</button>
-                <button id="btn-next-chrome" class="btn-ghost" data-step-jump="whatsapp" type="button">Continuar →</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- PASSO 4: WHATSAPP (OPCIONAL) -->
-        <section id="panel-whatsapp" class="panel" role="tabpanel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <div class="eyebrow">PASSO 4 DE 4 · OPCIONAL</div>
-                <h2>WhatsApp</h2>
-                <p class="desc">
-                  Conecte seu WhatsApp localmente para sua IA consultar conversas — tudo fica guardado apenas no seu computador.
-                </p>
-              </div>
-              <span id="wa-state-pill" class="state-tag">Aguardando leitura</span>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div id="wa-unpaired-view" class="wa-center">
-              <div class="mode-switch">
-                <button class="mode-btn active" data-wa-mode="qr" type="button">QR Code</button>
-                <button class="mode-btn" data-wa-mode="phone" type="button">Código por número</button>
-              </div>
-
-              <div id="wa-mode-qr" class="wa-mode active">
-                <div class="wa-qr-frame">
-                  <div id="wa-qr-placeholder" class="qr-empty">
-                    <span>Clique abaixo para gerar seu QR Code</span>
+                <div class="list-row">
+                  <div class="row-meta">
+                    <div class="row-title">Gravar ações para revisão</div>
+                    <div class="row-sub">Salva um resumo local para você conferir o que o Jarvis fez depois.</div>
                   </div>
-                  <div id="wa-qr-svg" class="qr-svg hidden"></div>
+                  <label class="switch">
+                    <input id="toggle-rec-enabled-pc" type="checkbox" checked />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-                <p class="desc-sm wa-hint">
-                  No celular, abra <strong>WhatsApp → Aparelhos conectados → Conectar aparelho</strong> e aponte a câmera.
-                </p>
-                <button id="btn-wa-qr" class="btn-primary" type="button">Gerar QR Code</button>
               </div>
 
-              <div id="wa-mode-phone" class="wa-mode">
-                <label class="field-label" for="input-wa-phone">Número com DDI e DDD (ex.: 5511999998888)</label>
-                <div class="inline-form wa-phone-form">
-                  <input id="input-wa-phone" class="input mono" type="tel" placeholder="5511999998888" />
-                  <button id="btn-wa-phone" class="btn-primary" type="button">Gerar código</button>
-                </div>
-                <div id="wa-phone-code-box" class="code-display hidden">
-                  <span class="desc-sm">Digite este código no WhatsApp do celular:</span>
-                  <strong id="wa-phone-code" class="code-big mono">----</strong>
-                </div>
-              </div>
-            </div>
-
-            <div id="wa-paired-view" class="hidden">
-              <div class="row-between">
-                <div>
-                  <div id="wa-identity" class="row-title">Conectado</div>
-                  <p id="wa-stats" class="desc-sm"></p>
-                </div>
-                <button id="btn-wa-logout" class="btn-danger btn-sm" type="button">Desconectar</button>
-              </div>
               <div class="hairline"></div>
-              <div id="wa-chats-list" class="list-rows"></div>
-            </div>
 
-            <div class="hairline"></div>
-
-            <div class="wa-permission-section">
-              <div class="field-title">O que sua IA pode fazer no WhatsApp</div>
-              <div class="choice-grid" role="radiogroup" aria-label="Permissão da IA no WhatsApp">
-                <button id="btn-wa-mode-read" class="choice-opt selected" data-wa-allow-send="false" role="radio" aria-checked="true" type="button">
-                  <span class="choice-dot"></span>
-                  <span class="choice-copy">
-                    <strong>Só ler mensagens</strong>
-                    <small>Consulta conversas e busca informações sem enviar nada.</small>
-                  </span>
-                </button>
-                <button id="btn-wa-mode-reply" class="choice-opt" data-wa-allow-send="true" role="radio" aria-checked="false" type="button">
-                  <span class="choice-dot"></span>
-                  <span class="choice-copy">
-                    <strong>Ler e responder</strong>
-                    <small>Pode enviar respostas com limite de segurança (5/min).</small>
-                  </span>
-                </button>
-              </div>
-              <input id="toggle-wa-send" type="checkbox" class="sr-only" tabindex="-1" aria-hidden="true" />
-              <div id="wa-mode-msg" class="ok-msg"></div>
-            </div>
-
-            <div class="step-footer">
-              <button class="btn-ghost" data-step-jump="chrome" type="button">← Voltar</button>
-              <div class="footer-actions">
-                <button id="btn-skip-wa" class="btn-link" data-step-jump="recordings" type="button">Pular por enquanto</button>
-                <button id="btn-next-wa" class="btn-ghost" data-step-jump="recordings" type="button">Ver revisão →</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- REVISÃO (GRAVAÇÕES) -->
-        <section id="panel-recordings" class="panel" role="tabpanel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <div class="eyebrow">HISTÓRICO LOCAL</div>
-                <h2>Revisão de ações</h2>
-                <p class="desc">
-                  Acompanhe o vídeo e a linha do tempo de tudo o que o Jarvis executou neste computador.
-                </p>
-              </div>
-              <span id="rec-status-pill" class="state-tag">Ativo</span>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div class="row-between">
-              <div class="row-meta">
-                <div class="row-title">Gravar ações automaticamente</div>
-                <div id="rec-quota-label" class="row-sub">Espaço usado: 0 B / 500 MB · retenção 14 dias</div>
-              </div>
-              <div class="inline-actions">
-                <button id="btn-rec-finalize" class="btn-ghost btn-sm" type="button">Finalizar sessão atual</button>
-                <label class="switch">
-                  <input id="toggle-rec-enabled" type="checkbox" checked />
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-
-            <div class="hairline"></div>
-
-            <div id="rec-player-wrap" class="rec-player hidden">
-              <div class="rec-video-col">
-                <video id="rec-video" controls playsinline></video>
-                <div id="rec-video-fallback" class="desc-sm hidden">Esta sessão salvou apenas os passos da linha do tempo ao lado.</div>
-              </div>
-              <div class="rec-timeline-col">
-                <div class="row-between">
-                  <strong id="rec-active-title">Linha do tempo</strong>
-                  <button id="btn-rec-close-player" class="btn-ghost btn-sm" type="button">Fechar</button>
+              <details class="disclosure">
+                <summary class="disclosure-summary">Opções de permissões</summary>
+                <div class="disclosure-body">
+                  <div class="inline-actions">
+                    <button id="btn-refresh-pc" class="btn-ghost btn-sm" type="button">Verificar novamente</button>
+                    <button id="btn-reset-ax" class="btn-ghost btn-sm" data-reset-perm="accessibility" type="button">Resetar Acessibilidade</button>
+                    <button id="btn-reset-sr" class="btn-ghost btn-sm" data-reset-perm="screen_recording" type="button">Resetar Gravação de Tela</button>
+                  </div>
                 </div>
-                <div id="rec-timeline-list" class="timeline-list"></div>
+              </details>
+
+              <div class="step-footer">
+                <span id="pc-footer-note" class="footer-note"></span>
+                <div class="footer-actions">
+                  <button id="btn-next-pc" class="btn-primary" data-step-jump="mcp" type="button">Continuar →</button>
+                </div>
               </div>
             </div>
+          </section>
 
-            <div id="rec-sessions-list" class="list-rows"></div>
+          <!-- PASSO 2: CONECTAR SUA IA -->
+          <section id="panel-mcp" class="panel" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Conectar sua IA</h2>
+                  <p class="desc">
+                    Escolha o assistente de IA que você usa neste computador para conectá-lo ao Jarvis com um clique.
+                  </p>
+                </div>
+                <span id="mcp-live-pill" class="state-tag">Aguardando IA</span>
+              </div>
 
-            <div class="step-footer">
-              <button class="btn-ghost" data-step-jump="pc" type="button">← Voltar à configuração</button>
-              <span class="footer-note">Gravações ficam salvas apenas no seu computador.</span>
+              <div class="hairline"></div>
+
+              <div id="mcp-clients-list" class="list-rows"></div>
+
+              <details id="mcp-other-clients-wrap" class="disclosure hidden">
+                <summary id="mcp-other-clients-summary" class="disclosure-summary">Outras IAs suportadas</summary>
+                <div class="disclosure-body">
+                  <div id="mcp-other-clients-list" class="list-rows"></div>
+                </div>
+              </details>
+
+              <div id="setup-prompt-msg" class="ok-msg"></div>
+
+              <div class="hairline"></div>
+
+              <details class="disclosure">
+                <summary class="disclosure-summary">Usa outra IA ou prefere configurar manualmente?</summary>
+                <div class="disclosure-body">
+                  <div class="row-between">
+                    <div>
+                      <div class="field-title">Prompt guiado para outra IA</div>
+                      <p class="desc-sm">Cole na sua IA depois de conectar para ela configurar o Chrome automaticamente.</p>
+                    </div>
+                    <button id="btn-copy-setup-prompt" class="btn-ghost btn-sm" type="button">Copiar prompt</button>
+                  </div>
+                  <pre id="setup-prompt-pre" class="code-box mono"></pre>
+
+                  <div class="hairline"></div>
+
+                  <div>
+                    <label class="field-label" for="input-mcp-url">Endereço MCP local (HTTP)</label>
+                    <div class="inline-form">
+                      <input id="input-mcp-url" class="input mono" type="text" readonly />
+                      <button id="btn-copy-mcp-url" class="btn-ghost btn-sm" type="button">Copiar URL</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="field-label">Configuração JSON (stdio)</label>
+                    <pre id="stdio-snippet" class="code-box mono"></pre>
+                  </div>
+                </div>
+              </details>
+
+              <div class="step-footer">
+                <button class="btn-ghost" data-step-jump="pc" type="button">← Voltar</button>
+                <div class="footer-actions">
+                  <button id="btn-skip-mcp" class="btn-link" data-step-jump="chrome" type="button">Pular por enquanto</button>
+                  <button id="btn-next-mcp" class="btn-primary" data-step-jump="chrome" type="button">Continuar →</button>
+                </div>
+              </div>
             </div>
+          </section>
+
+          <!-- PASSO 3: GOOGLE CHROME -->
+          <section id="panel-chrome" class="panel" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Google Chrome</h2>
+                  <p class="desc">
+                    Ative a extensão no seu Chrome real para sua IA navegar nas suas abas mantendo seus logins.
+                  </p>
+                </div>
+                <span id="chrome-state-pill" class="state-tag">Aguardando</span>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div class="chrome-hero">
+                <div class="chrome-hero-copy">
+                  <div class="row-title" id="chrome-hero-title">Ativação automática em 1 clique</div>
+                  <p class="desc-sm" id="chrome-harness-hint">
+                    Escolha seu assistente pronto abaixo e clique para instalar a extensão no Chrome automaticamente.
+                  </p>
+                </div>
+                <div class="chrome-hero-controls">
+                  <select id="select-chrome-harness" class="select" aria-label="Assistente para configurar o Chrome"></select>
+                  <button id="btn-auto-install-chrome" class="btn-primary" type="button">Ativar no Chrome</button>
+                </div>
+              </div>
+
+              <div id="chrome-install-live" class="install-live hidden">
+                <div class="row-between">
+                  <span id="chrome-install-status" class="state-tag state-amber">Executando...</span>
+                  <div class="inline-actions">
+                    <button id="btn-install-open-pip" class="btn-ghost btn-sm" type="button">Ver na Mini-TV</button>
+                    <button id="btn-install-cancel" class="btn-danger btn-sm" type="button">Parar</button>
+                    <button id="btn-install-close-live" class="btn-ghost btn-sm hidden" type="button">Fechar</button>
+                  </div>
+                </div>
+                <pre id="chrome-install-log" class="code-box mono"></pre>
+              </div>
+
+              <div id="chrome-install-msg" class="ok-msg"></div>
+
+              <div class="hairline"></div>
+
+              <details class="disclosure">
+                <summary class="disclosure-summary">Opções avançadas e modo manual</summary>
+                <div class="disclosure-body">
+                  <div class="row-between">
+                    <div>
+                      <div class="field-title">Instalação manual da extensão</div>
+                      <p class="desc-sm mono" id="ext-dir-label"></p>
+                    </div>
+                    <div class="inline-actions">
+                      <button id="btn-open-chrome-ext" class="btn-ghost btn-sm" type="button">Abrir chrome://extensions</button>
+                      <button id="btn-reveal-ext" class="btn-ghost btn-sm" type="button">Abrir pasta</button>
+                      <button id="btn-copy-chrome-prompt" class="btn-ghost btn-sm" type="button">Copiar prompt p/ outra IA</button>
+                    </div>
+                  </div>
+
+                  <div class="hairline"></div>
+
+                  <div class="row-between">
+                    <div>
+                      <div class="field-title">Assistentes e bridges da Sidebar</div>
+                      <p class="desc-sm">Lista completa de harnesses locais e protocolo para criar novos.</p>
+                    </div>
+                    <div class="inline-actions">
+                      <button id="btn-copy-bridge-prompt" class="btn-ghost btn-sm" type="button">Copiar protocolo p/ criar bridge</button>
+                      <button id="btn-reveal-bridges" class="btn-ghost btn-sm" type="button">Abrir pasta bridges/</button>
+                    </div>
+                  </div>
+                  <div id="bridges-list" class="list-rows"></div>
+                  <div id="bridge-msg" class="ok-msg"></div>
+
+                  <div class="hairline"></div>
+
+                  <div class="row-between">
+                    <div>
+                      <div class="field-title">Proteção de sites (bancos bloqueados por padrão)</div>
+                      <p class="desc-sm">Um domínio por linha. Execução de JavaScript vem desligada por segurança.</p>
+                    </div>
+                    <label class="checkbox-inline">
+                      <input id="check-allow-js" type="checkbox" />
+                      <span>Permitir JS</span>
+                    </label>
+                  </div>
+                  <textarea id="ta-denylist" class="textarea mono" rows="4"></textarea>
+                  <div class="action-row">
+                    <button id="btn-save-perms" class="btn-ghost btn-sm" type="button">Salvar proteção</button>
+                    <span id="perms-saved-msg" class="ok-msg"></span>
+                  </div>
+                </div>
+              </details>
+
+              <div class="step-footer">
+                <button class="btn-ghost" data-step-jump="mcp" type="button">← Voltar</button>
+                <div class="footer-actions">
+                  <button id="btn-skip-chrome" class="btn-link" data-step-jump="whatsapp" type="button">Pular por enquanto</button>
+                  <button id="btn-next-chrome" class="btn-ghost" data-step-jump="whatsapp" type="button">Continuar →</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- PASSO 4: WHATSAPP (OPCIONAL) -->
+          <section id="panel-whatsapp" class="panel" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="eyebrow">OPCIONAL</div>
+                  <h2>WhatsApp</h2>
+                  <p class="desc">
+                    Conecte seu WhatsApp localmente para sua IA consultar conversas — tudo fica guardado apenas no seu computador.
+                  </p>
+                </div>
+                <span id="wa-state-pill" class="state-tag">Aguardando leitura</span>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div id="wa-unpaired-view" class="wa-center">
+                <div class="mode-switch">
+                  <button class="mode-btn active" data-wa-mode="qr" type="button">QR Code</button>
+                  <button class="mode-btn" data-wa-mode="phone" type="button">Código por número</button>
+                </div>
+
+                <div id="wa-mode-qr" class="wa-mode active">
+                  <div class="wa-qr-frame">
+                    <div id="wa-qr-placeholder" class="qr-empty">
+                      <span>Clique abaixo para gerar seu QR Code</span>
+                    </div>
+                    <div id="wa-qr-svg" class="qr-svg hidden"></div>
+                  </div>
+                  <p class="desc-sm wa-hint">
+                    No celular, abra <strong>WhatsApp → Aparelhos conectados → Conectar aparelho</strong> e aponte a câmera.
+                  </p>
+                  <button id="btn-wa-qr" class="btn-primary" type="button">Gerar QR Code</button>
+                </div>
+
+                <div id="wa-mode-phone" class="wa-mode">
+                  <label class="field-label" for="input-wa-phone">Número com DDI e DDD (ex.: 5511999998888)</label>
+                  <div class="inline-form wa-phone-form">
+                    <input id="input-wa-phone" class="input mono" type="tel" placeholder="5511999998888" />
+                    <button id="btn-wa-phone" class="btn-primary" type="button">Gerar código</button>
+                  </div>
+                  <div id="wa-phone-code-box" class="code-display hidden">
+                    <span class="desc-sm">Digite este código no WhatsApp do celular:</span>
+                    <strong id="wa-phone-code" class="code-big mono">----</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div id="wa-paired-view" class="hidden">
+                <div class="row-between">
+                  <div>
+                    <div id="wa-identity" class="row-title">Conectado</div>
+                    <p id="wa-stats" class="desc-sm"></p>
+                  </div>
+                  <button id="btn-wa-logout" class="btn-danger btn-sm" type="button">Desconectar</button>
+                </div>
+                <div class="hairline"></div>
+                <div id="wa-chats-list" class="list-rows"></div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div class="wa-permission-section">
+                <div class="field-title">O que sua IA pode fazer no WhatsApp</div>
+                <div class="choice-grid" role="radiogroup" aria-label="Permissão da IA no WhatsApp">
+                  <button id="btn-wa-mode-read" class="choice-opt selected" data-wa-allow-send="false" role="radio" aria-checked="true" type="button">
+                    <span class="choice-dot"></span>
+                    <span class="choice-copy">
+                      <strong>Só ler mensagens</strong>
+                      <small>Consulta conversas e busca informações sem enviar nada.</small>
+                    </span>
+                  </button>
+                  <button id="btn-wa-mode-reply" class="choice-opt" data-wa-allow-send="true" role="radio" aria-checked="false" type="button">
+                    <span class="choice-dot"></span>
+                    <span class="choice-copy">
+                      <strong>Ler e responder</strong>
+                      <small>Pode enviar respostas com limite de segurança (5/min).</small>
+                    </span>
+                  </button>
+                </div>
+                <input id="toggle-wa-send" type="checkbox" class="sr-only" tabindex="-1" aria-hidden="true" />
+                <div id="wa-mode-msg" class="ok-msg"></div>
+              </div>
+
+              <div class="step-footer">
+                <button class="btn-ghost" data-step-jump="chrome" type="button">← Voltar</button>
+                <div class="footer-actions">
+                  <button id="btn-skip-wa" class="btn-link" data-step-jump="recordings" type="button">Pular por enquanto</button>
+                  <button id="btn-next-wa" class="btn-ghost" data-step-jump="recordings" type="button">Ver revisão →</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- REVISÃO (GRAVAÇÕES) -->
+          <section id="panel-recordings" class="panel" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="eyebrow">HISTÓRICO LOCAL</div>
+                  <h2>Revisão de ações</h2>
+                  <p class="desc">
+                    Acompanhe o vídeo e a linha do tempo de tudo o que o Jarvis executou neste computador.
+                  </p>
+                </div>
+                <span id="rec-status-pill" class="state-tag">Ativo</span>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div class="row-between">
+                <div class="row-meta">
+                  <div class="row-title">Gravar ações automaticamente</div>
+                  <div id="rec-quota-label" class="row-sub">Espaço usado: 0 B / 500 MB · retenção 14 dias</div>
+                </div>
+                <div class="inline-actions">
+                  <button id="btn-rec-finalize" class="btn-ghost btn-sm" type="button">Finalizar sessão atual</button>
+                  <label class="switch">
+                    <input id="toggle-rec-enabled" type="checkbox" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div id="rec-player-wrap" class="rec-player hidden">
+                <div class="rec-video-col">
+                  <video id="rec-video" controls playsinline></video>
+                  <div id="rec-video-fallback" class="desc-sm hidden">Esta sessão salvou apenas os passos da linha do tempo ao lado.</div>
+                </div>
+                <div class="rec-timeline-col">
+                  <div class="row-between">
+                    <strong id="rec-active-title">Linha do tempo</strong>
+                    <button id="btn-rec-close-player" class="btn-ghost btn-sm" type="button">Fechar</button>
+                  </div>
+                  <div id="rec-timeline-list" class="timeline-list"></div>
+                </div>
+              </div>
+
+              <div id="rec-sessions-list" class="list-rows"></div>
+
+              <div class="step-footer">
+                <button class="btn-ghost" data-step-jump="pc" type="button">← Voltar à configuração</button>
+                <span class="footer-note">Gravações ficam salvas apenas no seu computador.</span>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <!-- ================= MODO COMPACTO ================= -->
+      <div class="view view-compact" id="view-compact">
+        <section class="hero" aria-live="polite">
+          <div class="orb orb-lg" id="orb-compact" data-state="idle" aria-hidden="true">
+            <span class="orb-halo"></span>
+            <img class="orb-logo" src="/assets/app-icon.png" alt="" />
+          </div>
+          <div class="hero-copy">
+            <div class="hero-title" id="hero-title">Verificando...</div>
+            <div class="hero-sub" id="hero-sub">Conectando ao serviço local</div>
           </div>
         </section>
-      </main>
+
+        <div class="hero-actions">
+          <button id="btn-pip-compact" class="btn-ghost" type="button" title="Abrir Mini-TV ao vivo (⌘T)">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="9.5" rx="2" /><rect x="8" y="7.5" width="5" height="3.5" rx="0.8" class="fill" /></svg>
+            Mini-TV
+          </button>
+          <button id="btn-panic-compact" class="btn-stop" type="button">Parar</button>
+        </div>
+
+        <div id="compact-approval" class="approval-inline hidden" role="alert">
+          <div class="approval-head">
+            <svg class="ring" viewBox="0 0 36 36" aria-hidden="true">
+              <circle class="ring-track" cx="18" cy="18" r="15" />
+              <circle class="ring-prog" id="compact-ring" cx="18" cy="18" r="15" />
+            </svg>
+            <span class="ring-secs mono" id="compact-ring-secs">--</span>
+            <div class="approval-copy">
+              <strong>Confirmação pendente</strong>
+              <span id="compact-approval-text"></span>
+            </div>
+          </div>
+          <div class="approval-actions">
+            <button id="c-approve-once" class="btn-ghost btn-sm" type="button">Só 1x</button>
+            <button id="c-approve-lease" class="btn-primary btn-sm" type="button">Aprovar 15m</button>
+            <button id="c-approve-deny" class="btn-danger btn-sm" type="button">Recusar</button>
+          </div>
+        </div>
+
+        <section class="conn-list" aria-label="Conexões">
+          <button class="conn-row" data-open-step="pc" type="button">
+            <span class="conn-dot" id="conn-dot-pc"></span>
+            <span class="conn-name">PC</span>
+            <span class="conn-state" id="conn-state-pc">Verificando</span>
+            <span class="conn-chev" aria-hidden="true">›</span>
+          </button>
+          <button class="conn-row" data-open-step="chrome" type="button">
+            <span class="conn-dot" id="conn-dot-chrome"></span>
+            <span class="conn-name">Chrome</span>
+            <span class="conn-state" id="conn-state-chrome">Aguardando</span>
+            <span class="conn-chev" aria-hidden="true">›</span>
+          </button>
+          <button class="conn-row" data-open-step="whatsapp" type="button">
+            <span class="conn-dot" id="conn-dot-wa"></span>
+            <span class="conn-name">WhatsApp</span>
+            <span class="conn-state" id="conn-state-wa">Opcional</span>
+            <span class="conn-chev" aria-hidden="true">›</span>
+          </button>
+        </section>
+
+        <section class="activity" aria-label="Atividade recente">
+          <div class="activity-head">
+            <span class="activity-title">Agora</span>
+            <span class="activity-now mono" id="activity-now">Sem ações recentes</span>
+          </div>
+          <ol class="activity-list" id="activity-list"></ol>
+        </section>
+
+        <footer class="compact-footer">
+          <button class="foot-btn" id="foot-review" type="button">Revisão <span id="foot-rec-count" class="mono">(0)</span></button>
+          <span class="foot-sep" aria-hidden="true">·</span>
+          <button class="foot-btn" id="foot-setup" type="button">Configurar</button>
+          <span class="foot-sep" aria-hidden="true">·</span>
+          <button class="foot-btn" id="foot-theme" type="button">Tema: <span id="foot-theme-label">Escuro</span></button>
+        </footer>
+      </div>
     </div>
 
     <script type="module" src="/app.js"></script>
