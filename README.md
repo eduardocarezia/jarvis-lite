@@ -24,7 +24,7 @@ Se preferir baixar manualmente na aba [Releases](https://github.com/eduardocarez
 - **Windows (Portátil):** `Jarvis-*-win64-portable.zip`
 - **Kits Zero-Terminal para IA:** `jarvis-lite-kit-*-darwin-arm64.zip` e `jarvis-lite-kit-*-win32-x64.zip` (veja [`INSTALADOR.md`](./INSTALADOR.md))
 
-## O que o Jarvis v1.2.0 entrega
+## O que o Jarvis v1.2.1 entrega
 
 1. **Controle de PC em Segundo Plano (5 Camadas Off-Focus · macOS 13+ & Windows 10/11):**
    - **Camada 0:** Protocolos diretos (`whatsmeow` no WhatsApp + Extensão Chrome MV3 em **grupo de guias headless recolhido `Jarvis`** mantendo logins sem abrir janela extra nem deixar guias soltas, com **fechamento automático** da guia e do grupo ao concluir).
@@ -67,5 +67,5 @@ pnpm start -- --open
 
 ## Empacotamento (`.dmg` macOS & `.exe` Windows)
 
-- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.2.0-arm64.dmg`
-- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.2.0-x64-setup.exe` + `Jarvis-1.2.0-win64-portable.zip`
+- **macOS:** `pnpm run package:dmg` → `dist-release/Jarvis-1.2.1-arm64.dmg`
+- **Windows:** `pnpm run package:win` → `dist-release/Jarvis-1.2.1-x64-setup.exe` + `Jarvis-1.2.1-win64-portable.zip`

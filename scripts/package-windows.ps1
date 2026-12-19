@@ -14,7 +14,7 @@ $RuntimeStage = Join-Path $TauriDir "resources\runtime"
 $OutDir = Join-Path $RepoRoot "dist-release"
 
 $Pkg = Get-Content (Join-Path $RepoRoot "package.json") -Raw | ConvertFrom-Json
-$Version = if ($Pkg.version) { $Pkg.version } else { "1.2.0" }
+$Version = if ($Pkg.version) { $Pkg.version } else { "1.2.1" }
 
 Write-Host "[package-windows] Building Jarvis v$Version (win32-x64)..."
 

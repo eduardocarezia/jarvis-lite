@@ -1,6 +1,6 @@
 [package]
 name = "jarvis"
-version = "1.2.0"
+version = "1.2.1"
 description = "Jarvis — Controle de PC em segundo plano, Chrome e WhatsApp via MCP local (MIT)"
 authors = ["Eduardo Carezia / Automatiza AI"]
 license = "MIT"

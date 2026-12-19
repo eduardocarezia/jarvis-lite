@@ -206,7 +206,7 @@ test("Jarvis v1.1 enforces P0 security (CSWSH/CSRF/Denylist/Upload Sandbox), exp
     extWs.send(
       JSON.stringify({
         type: "extension_hello",
-        version: "1.2.0",
+        version: "1.2.1",
         paused: false,
         tabs: [{ id: 42, windowId: 1, title: "Automatiza AI", url: "https://automatiza-ai.com", active: true }],
       }),
@@ -653,19 +653,68 @@ echo '{"event":"result","result":{"conversation_id":"conv-cli-1","status":"SUCCE
     assert.equal(agyMcp?.name, "Antigravity (App)");
     assert.equal(agyMcp?.detected, true);
 
-    // 3c. POST /api/mcp/install alias configures ~/.gemini/antigravity/mcp_config.json cleanly
+    // 3c. POST /api/mcp/install alias configures ~/.gemini/antigravity/mcp_config.json cleanly via stdio (zero fixed port!)
+    // Seed a stale legacy HTTP entry to prove migration wipes obsolete serverUrl/headers fields cleanly
+    const agyCfgPath = path.join(tmpUserHome, ".gemini", "antigravity", "mcp_config.json");
+    fs.writeFileSync(
+      agyCfgPath,
+      JSON.stringify({ mcpServers: { jarvis: { serverUrl: "http://127.0.0.1:47832/mcp", headers: { Authorization: "Bearer old" } } } }),
+      "utf8",
+    );
     const mcpInstallRes = await fetch(`http://127.0.0.1:${port}/api/mcp/install`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({ clientId: "antigravity" }),
     });
     assert.equal(mcpInstallRes.status, 200);
-    const agyCfgPath = path.join(tmpUserHome, ".gemini", "antigravity", "mcp_config.json");
     const agyCfg = JSON.parse(fs.readFileSync(agyCfgPath, "utf8")) as {
-      mcpServers: { jarvis: { serverUrl: string; headers: { Authorization: string } } };
+      mcpServers: { jarvis: { command?: string; args?: string[]; serverUrl?: string; url?: string; headers?: unknown } };
     };
-    assert.equal(agyCfg.mcpServers.jarvis.serverUrl, mcpUrl);
-    assert.equal(agyCfg.mcpServers.jarvis.headers.Authorization, `Bearer ${token}`);
+    assert.ok(agyCfg.mcpServers.jarvis.command, "antigravity must use stdio command");
+    assert.ok(Array.isArray(agyCfg.mcpServers.jarvis.args), "antigravity must use stdio args");
+    assert.equal(agyCfg.mcpServers.jarvis.serverUrl, undefined, "obsolete serverUrl must be removed");
+    assert.equal(agyCfg.mcpServers.jarvis.url, undefined, "obsolete url must be removed");
+    assert.equal(agyCfg.mcpServers.jarvis.headers, undefined, "obsolete headers must be removed");
+
+    // 3c2. Native Go binary installer migrates ALL 7 clients to stdio with command + args: ["mcp-stdio"] (zero --url / fixed port)
+    const fakeWaBin = path.join(tmpHome, process.platform === "win32" ? "jarvis-lite-whatsapp.exe" : "jarvis-lite-whatsapp");
+    fs.writeFileSync(fakeWaBin, "stub", "utf8");
+    const nativeInstaller = new McpInstallerService({
+      homeDir: tmpHome,
+      userHome: tmpUserHome,
+      extensionDir: paths.extensionDir,
+      mcpUrl,
+      port,
+      gatewayToken: token,
+      whatsappBinaryPath: fakeWaBin,
+    });
+    const allClients = nativeInstaller.listClients();
+    assert.equal(allClients.length, 7);
+    for (const c of allClients) {
+      assert.equal(c.transport, "stdio", `client ${c.id} must use stdio transport`);
+    }
+    nativeInstaller.configureClient("antigravity");
+    const nativeAgy = JSON.parse(fs.readFileSync(agyCfgPath, "utf8")) as {
+      mcpServers: { jarvis: { command: string; args: string[]; serverUrl?: string; headers?: unknown } };
+    };
+    assert.equal(nativeAgy.mcpServers.jarvis.command, fakeWaBin);
+    assert.deepEqual(nativeAgy.mcpServers.jarvis.args, ["mcp-stdio"]);
+    assert.equal(nativeAgy.mcpServers.jarvis.serverUrl, undefined);
+
+    const vscodeRes = nativeInstaller.configureClient("vscode");
+    const nativeVscode = JSON.parse(fs.readFileSync(vscodeRes.configPath, "utf8")) as {
+      servers: { jarvis: { type: string; command: string; args: string[]; url?: string } };
+    };
+    assert.equal(nativeVscode.servers.jarvis.type, "stdio");
+    assert.equal(nativeVscode.servers.jarvis.command, fakeWaBin);
+    assert.deepEqual(nativeVscode.servers.jarvis.args, ["mcp-stdio"]);
+    assert.equal(nativeVscode.servers.jarvis.url, undefined);
+
+    const codexRes = nativeInstaller.configureClient("codex");
+    const codexToml = fs.readFileSync(codexRes.configPath, "utf8");
+    assert.ok(codexToml.includes("mcp-stdio"), "codex config.toml must invoke mcp-stdio");
+    assert.ok(!codexToml.includes("http_headers"), "codex config.toml must not contain fixed http_headers");
+    assert.ok(!codexToml.includes("47886"), "codex config.toml must not hardcode gateway port");
 
     if (process.platform !== "win32") {
       // 3d. Layer 2 (agy CLI + stream-json parser) via POST /api/chrome/auto-install (auto-selects antigravity-app!)
@@ -1160,7 +1209,7 @@ test("Chrome headless tab group: MCP chrome_new_tab uses inJarvisGroup (no separ
   extWs.send(
     JSON.stringify({
       type: "extension_hello",
-      version: "1.2.0",
+      version: "1.2.1",
       paused: false,
       tabs: Array.from(mockTabs.values()),
     }),
@@ -2102,7 +2151,7 @@ test("Full antigravity-chrome parity: all 24 MCP tools, retrocompatible aliases,
   extWs.send(
     JSON.stringify({
       type: "extension_hello",
-      version: "1.2.0",
+      version: "1.2.1",
       paused: false,
       tabs: [sampleTab],
     }),

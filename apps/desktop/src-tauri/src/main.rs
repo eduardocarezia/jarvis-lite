@@ -348,6 +348,9 @@ fn spawn_gateway(
     if let Some(ref db) = rt.desktop_bin {
         cmd.env("JARVIS_DESKTOP_BIN", db);
     }
+    if let Some(app_path) = resolve_app_bundle_path() {
+        cmd.env("JARVIS_APP_PATH", app_path);
+    }
 
     #[cfg(target_os = "windows")]
     {

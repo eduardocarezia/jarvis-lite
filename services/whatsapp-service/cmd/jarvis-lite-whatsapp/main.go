@@ -163,16 +163,20 @@ func run(args []string) error {
 }
 
 func runMCPStdio(args []string) error {
-	defaultURL := envOrDefault("JARVIS_LITE_MCP_URL", types.DefaultBridgeURL)
+	defaultURL := envOrDefault("JARVIS_MCP_URL", envOrDefault("JARVIS_LITE_MCP_URL", ""))
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
-	url := fs.String("url", defaultURL, "Jarvis Streamable HTTP MCP URL")
+	url := fs.String("url", defaultURL, "Jarvis Streamable HTTP MCP URL (empty or 'auto' for dynamic discovery)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	endpoint := strings.TrimSpace(*url)
+	if strings.EqualFold(endpoint, "auto") {
+		endpoint = ""
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return mcpstdio.Run(ctx, mcpstdio.Config{
-		EndpointURL: strings.TrimSpace(*url),
+		EndpointURL: endpoint,
 		In:          os.Stdin,
 		Out:         os.Stdout,
 	})

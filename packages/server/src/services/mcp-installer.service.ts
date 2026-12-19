@@ -155,7 +155,7 @@ export class McpInstallerService {
     if (fs.existsSync(this.mcpBinPath)) {
       return {
         command: this.mcpBinPath,
-        args: ["mcp-stdio", "--url", this.mcpUrl],
+        args: ["mcp-stdio"],
       };
     }
     const here = path.dirname(fileURLToPath(import.meta.url));
@@ -283,7 +283,7 @@ export class McpInstallerService {
       {
         id: "antigravity",
         name: "Antigravity (App)",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(h, ".gemini", "antigravity", "mcp_config.json"),
         detectPaths: [
           path.join(h, ".gemini", "antigravity"),
@@ -319,7 +319,7 @@ export class McpInstallerService {
       {
         id: "claude_code",
         name: "Claude Code",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(h, ".claude.json"),
         detectPaths: [path.join(h, ".claude"), path.join(h, ".claude.json")],
         rootKey: "mcpServers",
@@ -328,7 +328,7 @@ export class McpInstallerService {
       {
         id: "cursor",
         name: "Cursor",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(h, ".cursor", "mcp.json"),
         detectPaths: [
           path.join(h, ".cursor"),
@@ -341,7 +341,7 @@ export class McpInstallerService {
       {
         id: "windsurf",
         name: "Windsurf",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(h, ".codeium", "windsurf", "mcp_config.json"),
         detectPaths: [
           path.join(h, ".codeium", "windsurf"),
@@ -354,7 +354,7 @@ export class McpInstallerService {
       {
         id: "codex",
         name: "Codex",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(h, ".codex", "config.toml"),
         detectPaths: [path.join(h, ".codex")],
         rootKey: "mcpServers",
@@ -363,7 +363,7 @@ export class McpInstallerService {
       {
         id: "vscode",
         name: "VS Code",
-        transport: "http",
+        transport: "stdio",
         configPath: path.join(vsCodeUserDir, "mcp.json"),
         detectPaths: [
           vsCodeUserDir,
@@ -462,11 +462,10 @@ export class McpInstallerService {
           ? { ...(parsed.mcp_servers as Record<string, unknown>) }
           : {};
       delete servers["jarvis-lite"];
+      const stdio = this.getStdioSpec();
       servers.jarvis = {
-        url: this.mcpUrl,
-        http_headers: {
-          Authorization: `Bearer ${this.gatewayToken}`,
-        },
+        command: stdio.command,
+        args: stdio.args,
         startup_timeout_sec: 30,
         tool_timeout_sec: 120,
       };
@@ -498,10 +497,17 @@ export class McpInstallerService {
 
     if (spec.transport === "stdio") {
       const stdio = this.getStdioSpec();
-      servers.jarvis = {
-        command: stdio.command,
-        args: stdio.args,
-      };
+      servers.jarvis =
+        spec.id === "vscode"
+          ? {
+              type: "stdio",
+              command: stdio.command,
+              args: stdio.args,
+            }
+          : {
+              command: stdio.command,
+              args: stdio.args,
+            };
     } else if (spec.id === "claude_code" || spec.id === "vscode") {
       servers.jarvis = {
         type: "http",

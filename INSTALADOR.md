@@ -37,7 +37,7 @@ Se o usuário pediu para instalar o **Jarvis** a partir deste pacote `.zip`, exe
 
 ---
 
-## O que vem no Jarvis v1.2.0
+## O que vem no Jarvis v1.2.1
 
 - **Paridade 100% com `antigravity-in-chrome`:** as 24 tools MCP `chrome_*` com os mesmos nomes e parâmetros, e os endpoints de debug `POST /api/rpc`, `GET /api/tabs`, `GET /api/actions` e `GET /api/media` (todos exigem o token local e passam pelo escudo anti-CSRF).
 - **Grupo de guias headless `Jarvis`:** as guias de trabalho abrem num grupo recolhido e fecham sozinhas (guia e grupo) ao concluir.

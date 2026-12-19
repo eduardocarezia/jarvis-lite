@@ -246,6 +246,7 @@ async function main() {
           extensionDir: paths.extensionDir,
           bridgesDir: paths.bridgesDir,
           desktopIpcEndpoint: paths.desktopIpcEndpoint,
+          appPath: process.env.JARVIS_APP_PATH || null,
           startedAt: new Date().toISOString(),
         },
         null,
