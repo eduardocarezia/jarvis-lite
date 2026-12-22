@@ -17,7 +17,15 @@ if (process.env.JARVIS_SKIP_STT_BUILD === "1") {
   process.exit(0);
 }
 
-console.log(`[build-stt] Compilando jarvis-stt${ext} (Rust release MIT · transcribe-rs Whisper + Parakeet)...`);
+console.log(`[build-stt] Compilando jarvis-stt${ext} (Rust release MIT · transcribe-rs Whisper + Parakeet + Canary + Qwen3-ASR)...`);
+// Workaround for ort-sys 2.0.0-rc.12 copy_dylibs expecting build/{examples,deps} on Windows Cargo >= 1.90
+if (process.platform === "win32") {
+  for (const profile of ["release", "debug"]) {
+    for (const sub of ["examples", "deps"]) {
+      fs.mkdirSync(path.join(sttDir, "target", profile, "build", sub), { recursive: true });
+    }
+  }
+}
 const env = { ...process.env };
 if (process.platform === "darwin") {
   env.PATH = `${process.env.HOME || ""}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:${env.PATH || ""}`;

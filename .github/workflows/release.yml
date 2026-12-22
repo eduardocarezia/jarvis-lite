@@ -40,6 +40,10 @@ jobs:
           cache: false
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
+      - name: Prepare ort-sys build directories (Windows Cargo >= 1.90)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path services/stt-service/target/release/build/examples,services/stt-service/target/release/build/deps,services/stt-service/target/debug/build/examples,services/stt-service/target/debug/build/deps | Out-Null
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
@@ -56,7 +60,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 (.dmg + kit)
     if: github.event_name != 'workflow_dispatch' || inputs.attach_run_id == ''
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

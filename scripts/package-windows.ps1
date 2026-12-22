@@ -40,6 +40,16 @@ Copy-Item (Join-Path $RepoRoot "services\desktop-service\windows\target\release\
 $SttExe = Join-Path $RepoRoot "services\stt-service\target\release\jarvis-stt.exe"
 if (Test-Path $SttExe) {
   Copy-Item $SttExe (Join-Path $RuntimeStage "jarvis-stt.exe")
+  foreach ($dllDir in @(
+    (Join-Path $RepoRoot "services\stt-service\target\release"),
+    (Join-Path $RepoRoot "services\stt-service\target\release\build")
+  )) {
+    if (Test-Path $dllDir) {
+      Get-ChildItem -Path $dllDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+        Copy-Item $_.FullName (Join-Path $RuntimeStage $_.Name) -Force
+      }
+    }
+  }
 }
 Copy-Item (Join-Path $RepoRoot "apps\panel") (Join-Path $RuntimeStage "panel") -Recurse
 Copy-Item (Join-Path $RepoRoot "packages\extension\dist") (Join-Path $RuntimeStage "chrome-extension") -Recurse
