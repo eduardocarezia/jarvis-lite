@@ -14,8 +14,9 @@ let userPickedMode = false;
 let platformChrome = { platform: "web", nativeTrafficLights: false, vibrancy: false };
 let approvalTicker = null;
 
-const STEP_ORDER = ["pc", "mcp", "chrome", "whatsapp", "recordings"];
-const STEP_NAMES = { pc: "PC", mcp: "Sua IA", chrome: "Chrome", whatsapp: "WhatsApp", recordings: "Revisão" };
+const STEP_ORDER = ["pc", "mcp", "chrome", "whatsapp", "stt", "recordings"];
+const STEP_NAMES = { pc: "PC", mcp: "Sua IA", chrome: "Chrome", whatsapp: "WhatsApp", stt: "Ditado", recordings: "Revisão" };
+let recordingShortcut = false;
 const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
 function esc(str) {
@@ -243,7 +244,11 @@ function setActiveStep(step, { silent = false } = {}) {
   const label = document.getElementById("step-progress-label");
   if (label) {
     label.textContent =
-      step === "recordings" ? "Revisão de ações" : `Passo ${nextIdx + 1} de 4 · ${STEP_NAMES[step]}`;
+      step === "recordings"
+        ? "Revisão de ações"
+        : step === "stt"
+          ? "Ditado por voz local (offline)"
+          : `Passo ${nextIdx + 1} de 4 · ${STEP_NAMES[step]}`;
   }
   const content = document.getElementById("setup-content");
   if (content && !silent) content.scrollTop = 0;
@@ -414,6 +419,25 @@ function renderCompact(state = computeGlobalState()) {
     waOk,
     false,
     waOk ? `Conectado · ${wa?.allowSend ? "Ler e responder" : "Só ler mensagens"}` : "Opcional",
+  );
+  const stt = snapshot.stt;
+  const sttModels = stt?.models || [];
+  const isCloud = stt?.config?.provider === "cloud_deepgram";
+  const sttReady = isCloud ? Boolean(stt?.cloudKeyConfigured) : sttModels.some((m) => m.downloaded);
+  const sttLiveNow = stt?.state === "listening" || stt?.state === "transcribing";
+  setConn(
+    "stt",
+    Boolean(stt?.config?.enabled && sttReady && stt?.binaryFound),
+    Boolean(stt?.downloadingModelId || stt?.state === "loading_model"),
+    sttLiveNow
+      ? "Ouvindo ao vivo..."
+      : stt?.downloadingModelId
+        ? `Baixando ${stt.downloadProgress || 0}%`
+        : sttReady
+          ? `${isCloud ? "Deepgram" : "Local"} · ${formatShortcutLabel(stt?.config?.shortcut || "Alt+Space")}`
+          : isCloud
+            ? "Configurar chave"
+            : "Baixar modelo",
   );
 
   renderCompactApproval();
@@ -1020,12 +1044,302 @@ function renderRecordingsSection() {
     .join("");
 }
 
+// ---------------------------------------------------------------------------
+// Ditado por Voz Local (Real-Time STT)
+// ---------------------------------------------------------------------------
+function formatShortcutLabel(spec) {
+  const isMac = platformChrome.platform === "macos" || /Mac/i.test(navigator.userAgent || "");
+  return String(spec || "Alt+Space")
+    .split("+")
+    .map((p) => {
+      const l = p.trim().toLowerCase();
+      if (l === "alt" || l === "option") return isMac ? "⌥" : "Alt";
+      if (l === "super" || l === "cmd" || l === "command") return isMac ? "⌘" : "Win";
+      if (l === "ctrl" || l === "control") return isMac ? "⌃" : "Ctrl";
+      if (l === "shift") return isMac ? "⇧" : "Shift";
+      if (l === "space") return "Space";
+      return p.trim().toUpperCase();
+    })
+    .join(" + ");
+}
+
+function renderSttLiveOnly() {
+  const stt = snapshot?.stt;
+  if (!stt) return;
+  const live = stt.live;
+  const listening = stt.state === "listening" || stt.state === "transcribing";
+  const box = document.getElementById("stt-live-box");
+  const dot = document.getElementById("stt-live-dot");
+  const title = document.getElementById("stt-live-title");
+  const meter = document.getElementById("stt-meter-fill");
+  const preview = document.getElementById("stt-live-preview");
+  const btn = document.getElementById("btn-stt-toggle-live");
+  const badge = document.getElementById("stt-dot-badge");
+
+  if (badge) badge.classList.toggle("hidden", !listening);
+  if (box) box.classList.toggle("is-listening", listening);
+  if (dot) {
+    const isCloud = stt.config?.provider === "cloud_deepgram";
+    const isReady = isCloud ? Boolean(stt.cloudKeyConfigured) : (stt.models || []).some((m) => m.downloaded);
+    dot.className = `stt-live-dot${listening ? " listening" : isReady && stt.config?.enabled ? " ready" : " warn"}`;
+  }
+  if (title) {
+    const isCloud = stt.config?.provider === "cloud_deepgram";
+    if (stt.state === "listening") title.textContent = isCloud ? "Ouvindo via Deepgram (ao vivo)..." : "Ouvindo e transcrevendo localmente...";
+    else if (stt.state === "transcribing") title.textContent = "Finalizando transcrição...";
+    else if (stt.state === "loading_model") title.textContent = "Carregando modelo local na memória...";
+    else if (stt.state === "downloading") title.textContent = stt.downloadMessage || "Baixando modelo...";
+    else if (!stt.binaryFound) title.textContent = "Binário jarvis-stt não compilado";
+    else if (isCloud && !stt.cloudKeyConfigured) title.textContent = "Adicione sua chave Deepgram abaixo para começar";
+    else if (!isCloud && !(stt.models || []).some((m) => m.downloaded)) title.textContent = "Baixe um modelo local abaixo para começar";
+    else title.textContent = stt.config?.enabled ? `Pronto para ditar (${isCloud ? `Deepgram ${stt.config?.cloudModel || "nova-3"}` : "Local"})` : "Ditado pausado";
+  }
+  if (meter) {
+    const pct = listening && live ? Math.min(100, Math.round((live.level || 0) * 100)) : 0;
+    meter.style.width = `${pct}%`;
+  }
+  if (btn) {
+    btn.textContent = listening ? "Parar ditado" : "Testar ditado";
+    btn.className = listening ? "btn-danger btn-sm" : "btn-primary btn-sm";
+  }
+  if (preview) {
+    if (listening && live) {
+      const c = String(live.committedText || "").trim();
+      const l = String(live.liveText || "").trim();
+      if (c || l) {
+        preview.innerHTML = `${c ? `<span class="stt-committed">${esc(c)}</span>` : ""}${l ? `${c ? " " : ""}<span class="stt-interim">${esc(l)}</span>` : ""}`;
+      } else {
+        preview.textContent = "Fale agora — as palavras aparecem aqui e no Notch em tempo real...";
+      }
+      preview.scrollTop = preview.scrollHeight;
+    } else if (stt.history?.length) {
+      preview.innerHTML = `<span class="stt-committed">${esc(stt.history[0].text)}</span>`;
+    } else {
+      preview.textContent =
+        "Pressione o atalho em qualquer aplicativo (Chrome, WhatsApp, Antigravity, Slack…) para ver as palavras surgindo ao vivo e sendo coladas no cursor.";
+    }
+  }
+}
+
+function renderSttSection() {
+  const stt = snapshot?.stt;
+  if (!stt) return;
+  const cfg = stt.config || {};
+  const models = stt.models || [];
+  const isCloud = cfg.provider === "cloud_deepgram";
+  const hasModel = models.some((m) => m.downloaded);
+  const pill = document.getElementById("stt-state-pill");
+
+  if (pill) {
+    if (stt.state === "listening") {
+      pill.textContent = "Ouvindo ao vivo";
+      pill.className = "state-tag state-ok";
+    } else if (stt.state === "transcribing") {
+      pill.textContent = "Transcrevendo...";
+      pill.className = "state-tag state-ok";
+    } else if (stt.state === "downloading") {
+      pill.textContent = `Baixando ${stt.downloadProgress || 0}%`;
+      pill.className = "state-tag state-amber";
+    } else if (stt.state === "loading_model") {
+      pill.textContent = "Carregando modelo...";
+      pill.className = "state-tag state-amber";
+    } else if (!stt.binaryFound) {
+      pill.textContent = "Sem binário STT";
+      pill.className = "state-tag state-amber";
+    } else if (isCloud) {
+      if (!stt.cloudKeyConfigured) {
+        pill.textContent = "Chave pendente";
+        pill.className = "state-tag state-amber";
+      } else if (cfg.enabled) {
+        pill.textContent = `Deepgram ${cfg.cloudModel || "nova-3"} ✓`;
+        pill.className = "state-tag state-ok";
+      } else {
+        pill.textContent = "Desativado";
+        pill.className = "state-tag";
+      }
+    } else if (!hasModel) {
+      pill.textContent = "Modelo pendente";
+      pill.className = "state-tag state-amber";
+    } else if (cfg.enabled) {
+      pill.textContent = stt.loadedModelId ? "Local (em memória)" : "Local pronto";
+      pill.className = "state-tag state-ok";
+    } else {
+      pill.textContent = "Desativado";
+      pill.className = "state-tag";
+    }
+  }
+
+  // Provider toggle UI (Nuvem Deepgram vs Local Offline)
+  const btnCloud = document.getElementById("btn-stt-provider-cloud");
+  const btnLocal = document.getElementById("btn-stt-provider-local");
+  if (btnCloud) {
+    btnCloud.classList.toggle("selected", isCloud);
+    btnCloud.setAttribute("aria-checked", isCloud ? "true" : "false");
+  }
+  if (btnLocal) {
+    btnLocal.classList.toggle("selected", !isCloud);
+    btnLocal.setAttribute("aria-checked", !isCloud ? "true" : "false");
+  }
+  document.getElementById("stt-cloud-section")?.classList.toggle("hidden", !isCloud);
+  document.getElementById("stt-local-section")?.classList.toggle("hidden", isCloud);
+
+  const cloudModelSel = document.getElementById("select-stt-cloud-model");
+  if (cloudModelSel && cfg.cloudModel) cloudModelSel.value = cfg.cloudModel;
+
+  const keyBadge = document.getElementById("stt-cloud-key-badge");
+  const keySub = document.getElementById("stt-cloud-key-sub");
+  const btnClearKey = document.getElementById("btn-stt-clear-cloud-key");
+  if (keyBadge) {
+    if (stt.cloudKeyConfigured) {
+      const srcMap = {
+        saved: `Salva (${stt.cloudKeyMasked || "OK"}) ✓`,
+        gemini_env: `Detectada em ~/.gemini/.env (${stt.cloudKeyMasked || "OK"}) ✓`,
+        env: `Detectada no ambiente (${stt.cloudKeyMasked || "OK"}) ✓`,
+      };
+      keyBadge.textContent = srcMap[stt.cloudKeySource] || "Configurada ✓";
+      keyBadge.className = "row-status ok";
+    } else {
+      keyBadge.textContent = "Não configurada";
+      keyBadge.className = "row-status warn";
+    }
+  }
+  if (keySub) {
+    keySub.textContent = stt.cloudKeyConfigured
+      ? "Pronta para streaming em tempo real com Deepgram. Você pode sobrescrever a chave abaixo se quiser."
+      : "Cole sua DEEPGRAM_API_KEY abaixo (ou configure no ~/.gemini/.env) para usar Deepgram Nova-3 em tempo real.";
+  }
+  if (btnClearKey) {
+    btnClearKey.classList.toggle("hidden", stt.cloudKeySource !== "saved");
+  }
+
+  const errBanner = document.getElementById("stt-error-banner");
+  const errText = document.getElementById("stt-error-text");
+  if (errBanner && errText) {
+    const hasErr = Boolean(stt.error);
+    errBanner.classList.toggle("hidden", !hasErr);
+    if (hasErr) errText.textContent = stt.error;
+  }
+
+  const chip = document.getElementById("stt-shortcut-chip");
+  if (chip) chip.textContent = formatShortcutLabel(cfg.shortcut || "Alt+Space");
+
+  const enabledEl = document.getElementById("toggle-stt-enabled");
+  if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
+
+  const preserveEl = document.getElementById("toggle-stt-preserve-clip");
+  if (preserveEl) preserveEl.checked = Boolean(cfg.preserveClipboard);
+
+  const scSel = document.getElementById("select-stt-shortcut");
+  if (scSel && cfg.shortcut) {
+    const exists = Array.from(scSel.options).some((o) => o.value === cfg.shortcut);
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = cfg.shortcut;
+      opt.textContent = `${formatShortcutLabel(cfg.shortcut)} (Personalizado)`;
+      scSel.appendChild(opt);
+    }
+    scSel.value = cfg.shortcut;
+  }
+
+  const trigSel = document.getElementById("select-stt-trigger");
+  if (trigSel && cfg.triggerMode) trigSel.value = cfg.triggerMode;
+
+  const pasteSel = document.getElementById("select-stt-paste");
+  if (pasteSel && cfg.pasteMode) pasteSel.value = cfg.pasteMode;
+
+  const langSel = document.getElementById("select-stt-lang");
+  if (langSel && cfg.language) langSel.value = cfg.language;
+
+  const devSel = document.getElementById("select-stt-device");
+  if (devSel) {
+    const devs = stt.devices || [];
+    const current = cfg.inputDevice || "";
+    const opts = [`<option value="">Microfone padrão do sistema</option>`].concat(
+      devs.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`),
+    );
+    if (current && !devs.includes(current)) {
+      opts.push(`<option value="${esc(current)}">${esc(current)}</option>`);
+    }
+    devSel.innerHTML = opts.join("");
+    devSel.value = current;
+  }
+
+  const vocabTa = document.getElementById("ta-stt-vocab");
+  if (vocabTa && document.activeElement !== vocabTa) {
+    vocabTa.value = cfg.customVocabulary || "";
+  }
+
+  // Models list
+  const modelsList = document.getElementById("stt-models-list");
+  if (modelsList) {
+    modelsList.innerHTML = models
+      .map((m) => {
+        const isSelected = cfg.modelId === m.id;
+        const isLoaded = stt.loadedModelId === m.id;
+        const isDl = Boolean(m.downloading);
+        const recBadge = m.recommendedForPtBr ? `<span class="stt-badge-rec">Recomendado PT-BR</span>` : "";
+        const progressHtml = isDl
+          ? `<div class="stt-progress-bar"><div class="stt-progress-fill" style="width:${m.downloadProgress || 0}%"></div></div>`
+          : "";
+        let actions = "";
+        if (isDl) {
+          actions = `
+            <span class="row-status warn">${m.downloadProgress || 0}%</span>
+            <button class="btn-danger btn-sm" data-stt-cancel-dl="1" type="button">Cancelar</button>`;
+        } else if (m.downloaded) {
+          actions = `
+            ${isSelected ? `<span class="row-status ok">${isLoaded ? "Ativo ✓" : "Selecionado"}</span>` : `<button class="btn-primary btn-sm" data-stt-select-model="${esc(m.id)}" type="button">Usar</button>`}
+            <button class="btn-ghost btn-sm" data-stt-delete-model="${esc(m.id)}" type="button">Remover</button>`;
+        } else {
+          const sizeLabel = m.sizeMb >= 1024 ? `${(m.sizeMb / 1024).toFixed(1)} GB` : `${m.sizeMb} MB`;
+          actions = `<button class="btn-primary btn-sm" data-stt-download-model="${esc(m.id)}" ${stt.downloadingModelId ? "disabled" : ""} type="button">Baixar (${sizeLabel})</button>`;
+        }
+        return `
+          <div class="list-row">
+            <div class="row-meta">
+              <div class="row-title">${esc(m.name)}${recBadge}</div>
+              <div class="row-sub">${esc(m.description)} · <span class="mono">${esc(m.license)}</span></div>
+              ${progressHtml}
+            </div>
+            <div class="inline-actions">${actions}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  // History list
+  const histEl = document.getElementById("stt-history-list");
+  if (histEl) {
+    const hist = stt.history || [];
+    if (hist.length === 0) {
+      histEl.innerHTML = `<div class="list-row"><span class="desc-sm">Nenhuma transcrição ainda. Aperte ${esc(formatShortcutLabel(cfg.shortcut || "Alt+Space"))} e comece a falar.</span></div>`;
+    } else {
+      histEl.innerHTML = hist
+        .slice(0, 12)
+        .map(
+          (h) => `
+          <div class="list-row">
+            <div class="row-meta">
+              <div class="row-title">${esc(h.text.slice(0, 120))}${h.text.length > 120 ? "…" : ""}</div>
+              <div class="row-sub">${new Date(h.timestamp).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${formatMs(h.durationMs)}${h.pasted ? " · colado no cursor" : " · copiado"}</div>
+            </div>
+            <button class="btn-ghost btn-sm" data-stt-copy="${esc(h.id)}" type="button">Copiar</button>
+          </div>`,
+        )
+        .join("");
+    }
+  }
+
+  renderSttLiveOnly();
+}
+
 function renderAll() {
   renderTopStatus();
   renderPcSection();
   renderMcpSection();
   renderChromeSection();
   renderWhatsAppSection();
+  renderSttSection();
   renderRecordingsSection();
 }
 
@@ -1114,6 +1428,17 @@ function connectWs() {
         snapshot.recordings = msg.recordings;
         renderTopStatus();
         renderRecordingsSection();
+      } else if (msg.type === "stt_updated") {
+        snapshot.stt = msg.stt;
+        renderTopStatus();
+        renderSttSection();
+      } else if (msg.type === "stt_live") {
+        if (snapshot.stt) {
+          snapshot.stt.live = msg.live;
+          snapshot.stt.state = msg.state;
+          renderSttLiveOnly();
+          renderCompact();
+        }
       } else if (msg.type === "mcp_client_connected") {
         snapshot.connectedMcpClients = msg.clients;
         void loadSnapshot();
@@ -1172,12 +1497,47 @@ window.addEventListener("focus", () => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (recordingShortcut) {
+    e.preventDefault();
+    e.stopPropagation();
+    const ignoreKeys = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+    if (ignoreKeys.has(e.key)) return;
+    if (e.key === "Escape") {
+      recordingShortcut = false;
+      const btn = document.getElementById("btn-stt-record-shortcut");
+      if (btn) {
+        btn.textContent = "Gravar";
+        btn.classList.remove("stt-recording-shortcut");
+      }
+      return;
+    }
+    const parts = [];
+    if (e.metaKey) parts.push("Super");
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    let keyName = e.code || e.key;
+    if (keyName === "Space" || e.key === " ") keyName = "Space";
+    else if (keyName.startsWith("Key")) keyName = keyName.slice(3);
+    else if (keyName.startsWith("Digit")) keyName = keyName.slice(5);
+    parts.push(keyName);
+    const combo = parts.join("+");
+    recordingShortcut = false;
+    const btn = document.getElementById("btn-stt-record-shortcut");
+    if (btn) {
+      btn.textContent = "Gravar";
+      btn.classList.remove("stt-recording-shortcut");
+    }
+    void saveSttConfig({ shortcut: combo });
+    return;
+  }
+
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;
   const tag = (e.target?.tagName || "").toLowerCase();
   const typing = tag === "input" || tag === "textarea" || tag === "select";
   const k = e.key.toLowerCase();
-  const stepByKey = { 1: "pc", 2: "mcp", 3: "chrome", 4: "whatsapp", 5: "recordings" };
+  const stepByKey = { 1: "pc", 2: "mcp", 3: "chrome", 4: "whatsapp", 5: "stt", 6: "recordings" };
   if (stepByKey[k] && !e.shiftKey) {
     e.preventDefault();
     openSetupStep(stepByKey[k]);
@@ -1344,6 +1704,172 @@ document.body.addEventListener("click", async (e) => {
     const id = delRec.dataset.delRec;
     await api(`/api/recordings/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
     await loadSnapshot();
+    return;
+  }
+
+  // Ditado Local (modelos e histórico)
+  const dlModel = e.target.closest("[data-stt-download-model]");
+  if (dlModel) {
+    const modelId = dlModel.dataset.sttDownloadModel;
+    await api("/api/stt/models/download", { method: "POST", body: JSON.stringify({ modelId }) }).catch(() => {});
+    await loadSnapshot();
+    return;
+  }
+
+  const cancelDl = e.target.closest("[data-stt-cancel-dl]");
+  if (cancelDl) {
+    await api("/api/stt/models/cancel-download", { method: "POST", body: "{}" }).catch(() => {});
+    await loadSnapshot();
+    return;
+  }
+
+  const selModel = e.target.closest("[data-stt-select-model]");
+  if (selModel) {
+    await saveSttConfig({ modelId: selModel.dataset.sttSelectModel });
+    return;
+  }
+
+  const delModel = e.target.closest("[data-stt-delete-model]");
+  if (delModel) {
+    const modelId = delModel.dataset.sttDeleteModel;
+    await api("/api/stt/models/delete", { method: "POST", body: JSON.stringify({ modelId }) }).catch(() => {});
+    await loadSnapshot();
+    return;
+  }
+
+  const copyHist = e.target.closest("[data-stt-copy]");
+  if (copyHist) {
+    const id = copyHist.dataset.sttCopy;
+    const item = (snapshot?.stt?.history || []).find((h) => h.id === id);
+    if (item?.text) {
+      await navigator.clipboard.writeText(item.text).catch(() => {});
+      copyHist.textContent = "Copiado";
+      setTimeout(() => {
+        copyHist.textContent = "Copiar";
+      }, 1400);
+    }
+  }
+});
+
+// Ditado por Voz Local — configurações e controles
+async function saveSttConfig(patch) {
+  const res = await api("/api/stt/config", { method: "PUT", body: JSON.stringify(patch) });
+  if (res?.stt) {
+    snapshot.stt = res.stt;
+    renderTopStatus();
+    renderSttSection();
+    if ("shortcut" in patch || "enabled" in patch) {
+      const cfg = res.stt.config;
+      await invokeTauri("set_stt_shortcut", {
+        shortcut: cfg.shortcut,
+        enabled: Boolean(cfg.enabled),
+      });
+    }
+  }
+}
+
+document.querySelectorAll("[data-stt-provider]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const provider = btn.dataset.sttProvider;
+    if (provider) void saveSttConfig({ provider });
+  });
+});
+document.getElementById("select-stt-cloud-model")?.addEventListener("change", (e) => {
+  void saveSttConfig({ cloudModel: e.target.value });
+});
+document.getElementById("btn-stt-save-cloud-key")?.addEventListener("click", async () => {
+  const input = document.getElementById("input-stt-cloud-key");
+  const msg = document.getElementById("stt-cloud-key-msg");
+  const apiKey = (input?.value || "").trim();
+  if (!apiKey) {
+    if (msg) {
+      msg.style.color = "var(--amber)";
+      msg.textContent = "Cole uma chave Deepgram válida antes de salvar.";
+    }
+    return;
+  }
+  const res = await api("/api/stt/cloud-key", { method: "POST", body: JSON.stringify({ apiKey }) });
+  if (input) input.value = "";
+  if (res?.stt) {
+    snapshot.stt = res.stt;
+    renderTopStatus();
+    renderSttSection();
+  }
+  if (msg) {
+    msg.style.color = "var(--emerald)";
+    msg.textContent = "Chave Deepgram salva localmente com segurança (permissão 0600).";
+    setTimeout(() => {
+      msg.textContent = "";
+    }, 2600);
+  }
+});
+document.getElementById("btn-stt-clear-cloud-key")?.addEventListener("click", async () => {
+  const res = await api("/api/stt/cloud-key", { method: "POST", body: JSON.stringify({ apiKey: "" }) });
+  if (res?.stt) {
+    snapshot.stt = res.stt;
+    renderTopStatus();
+    renderSttSection();
+  }
+});
+document.getElementById("toggle-stt-enabled")?.addEventListener("change", (e) => {
+  void saveSttConfig({ enabled: e.target.checked });
+});
+document.getElementById("toggle-stt-preserve-clip")?.addEventListener("change", (e) => {
+  void saveSttConfig({ preserveClipboard: e.target.checked });
+});
+document.getElementById("select-stt-shortcut")?.addEventListener("change", (e) => {
+  void saveSttConfig({ shortcut: e.target.value });
+});
+document.getElementById("select-stt-trigger")?.addEventListener("change", (e) => {
+  void saveSttConfig({ triggerMode: e.target.value });
+});
+document.getElementById("select-stt-paste")?.addEventListener("change", (e) => {
+  void saveSttConfig({ pasteMode: e.target.value });
+});
+document.getElementById("select-stt-lang")?.addEventListener("change", (e) => {
+  void saveSttConfig({ language: e.target.value });
+});
+document.getElementById("select-stt-device")?.addEventListener("change", (e) => {
+  void saveSttConfig({ inputDevice: e.target.value });
+});
+document.getElementById("btn-stt-refresh-devices")?.addEventListener("click", async () => {
+  await api("/api/stt/devices", { method: "POST", body: "{}" }).catch(() => {});
+  await loadSnapshot();
+});
+document.getElementById("btn-stt-reveal-models")?.addEventListener("click", () => {
+  void api("/api/stt/reveal-models", { method: "POST", body: "{}" });
+});
+document.getElementById("btn-stt-clear-history")?.addEventListener("click", async () => {
+  await api("/api/stt/history/clear", { method: "POST", body: "{}" }).catch(() => {});
+  await loadSnapshot();
+});
+document.getElementById("btn-stt-save-vocab")?.addEventListener("click", async () => {
+  const val = document.getElementById("ta-stt-vocab")?.value || "";
+  await saveSttConfig({ customVocabulary: val });
+  const msg = document.getElementById("stt-vocab-msg");
+  if (msg) {
+    msg.textContent = "Dicionário salvo";
+    setTimeout(() => {
+      msg.textContent = "";
+    }, 1800);
+  }
+});
+document.getElementById("btn-stt-record-shortcut")?.addEventListener("click", (e) => {
+  recordingShortcut = !recordingShortcut;
+  const btn = e.currentTarget;
+  btn.textContent = recordingShortcut ? "Aperte teclas..." : "Gravar";
+  btn.classList.toggle("stt-recording-shortcut", recordingShortcut);
+});
+document.getElementById("btn-stt-toggle-live")?.addEventListener("click", async () => {
+  const st = snapshot?.stt?.state;
+  const isLive = st === "listening" || st === "transcribing";
+  try {
+    await api(isLive ? "/api/stt/stop" : "/api/stt/start", { method: "POST", body: "{}" });
+  } catch (err) {
+    if (snapshot?.stt) {
+      snapshot.stt.error = err instanceof Error ? err.message : String(err);
+      renderSttSection();
+    }
   }
 });
 

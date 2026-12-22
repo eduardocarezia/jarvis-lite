@@ -22,6 +22,7 @@ import { buildJarvisPaths } from "./services/paths.js";
 import { PermissionService } from "./services/permission.service.js";
 import { SessionRecorderService } from "./services/recording.service.js";
 import { SecurityService } from "./services/security.service.js";
+import { SttSupervisorService } from "./services/stt-supervisor.service.js";
 import { WhatsAppSupervisorService } from "./services/whatsapp-supervisor.service.js";
 
 function parseArgs(argv: string[]) {
@@ -133,6 +134,20 @@ async function main() {
     },
   });
 
+  const stt = new SttSupervisorService({
+    homeDir: paths.homeDir,
+    modelsDir: paths.modelsDir,
+    configPath: paths.sttConfigPath,
+    historyPath: paths.sttHistoryPath,
+    secretsPath: paths.sttSecretsPath,
+    onUpdate: (snap) => {
+      hub.broadcastPanelEvent({ type: "stt_updated", stt: snap });
+    },
+    onLive: (live, state) => {
+      hub.broadcastPanelEvent({ type: "stt_live", live, state });
+    },
+  });
+
   const harness = new HarnessBridgeService({
     bridgesDir: paths.bridgesDir,
     protocolPath: paths.bridgeProtocolPath,
@@ -165,6 +180,7 @@ async function main() {
     },
     onPanicAll: () => {
       void desktop.panicAll();
+      void stt.cancelDictation().catch(() => {});
       harness.cancelAll();
       void hub.closeManagedHeadlessTabs({ reason: "panic", force: true }).catch(() => {});
     },
@@ -224,9 +240,10 @@ async function main() {
     installer,
     harness,
     recorder,
+    stt,
   });
 
-  await Promise.all([whatsapp.start(), desktop.start()]);
+  await Promise.all([whatsapp.start(), desktop.start(), stt.start()]);
   await liteServer.start();
 
   // Persist runtime discovery metadata for Tauri / native clients (GAP-14)
@@ -264,7 +281,8 @@ async function main() {
   console.log(`   • Extensão:      ${installer.getExtensionDir()}`);
   console.log(`   • Bridges:       ${harness.getBridgesDir()}`);
   console.log(`   • Controle PC:   ${desktop.getStatusSnapshot().serviceOnline ? "online ✓" : "aguardando helper"}`);
-  console.log(`   • WhatsApp:      ${whatsapp.getCachedSnapshot().running ? "online ✓" : "aguardando binário"}\n`);
+  console.log(`   • WhatsApp:      ${whatsapp.getCachedSnapshot().running ? "online ✓" : "aguardando binário"}`);
+  console.log(`   • Ditado STT:    ${stt.getSnapshot().serviceRunning ? "online ✓" : "aguardando binário"}\n`);
 
   if (args.openBrowser) {
     openUrlInBrowser(panelUrl);
@@ -278,6 +296,7 @@ async function main() {
     harness.cancelAll();
     await hub.closeManagedHeadlessTabs({ reason: "shutdown", force: true }).catch(() => {});
     await recorder.stop();
+    await stt.stop();
     await desktop.stop();
     await whatsapp.stop();
     await liteServer.stop();

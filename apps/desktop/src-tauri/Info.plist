@@ -8,6 +8,8 @@
   <string>O Jarvis precisa de permissão de Gravação de Tela para exibir a Mini-TV PiP, reconhecer textos (OCR) e gravar o histórico compactado para sua revisão.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>O Jarvis usa Automação local para abrir e operar aplicativos nativos sem roubar o foco do seu trabalho.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>O Jarvis precisa de acesso ao Microfone para transcrever sua voz localmente em tempo real (100% offline, sem enviar áudio para a nuvem).</string>
   <key>NSAppSleepDisabled</key>
   <true/>
 </dict>

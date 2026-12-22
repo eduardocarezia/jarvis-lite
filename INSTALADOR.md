@@ -37,7 +37,9 @@ Se o usuário pediu para instalar o **Jarvis** a partir deste pacote `.zip`, exe
 
 ---
 
-## O que vem no Jarvis v1.2.1
+## O que vem no Jarvis v1.3.0
+
+- **Ditado por Voz em Tempo Real (`⌥+Space` / `Alt+Space`):** streaming ao vivo via **Deepgram Nova-3** ou **100% offline** (Qwen3-ASR 1.7B/0.6B, NVIDIA Canary 1B v2, Whisper Turbo/Small e Parakeet v3) com prévia ao vivo no Notch e colagem automática no cursor preservando o clipboard.
 
 - **Paridade 100% com `antigravity-in-chrome`:** as 24 tools MCP `chrome_*` com os mesmos nomes e parâmetros, e os endpoints de debug `POST /api/rpc`, `GET /api/tabs`, `GET /api/actions` e `GET /api/media` (todos exigem o token local e passam pelo escudo anti-CSRF).
 - **Grupo de guias headless `Jarvis`:** as guias de trabalho abrem num grupo recolhido e fecham sozinhas (guia e grupo) ao concluir.

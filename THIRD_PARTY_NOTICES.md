@@ -13,6 +13,8 @@ It bundles or depends on the third-party open-source components below, each unde
 | [windows-rs / windows-sys](https://github.com/microsoft/windows-rs) + [jpeg-encoder](https://github.com/vstrokelius/jpeg-encoder) | Clean-room Windows IUIAutomation, PrintWindow, WinRT OCR, DPI PerMonitorV2, and Job Object support | MIT OR Apache-2.0 |
 | [Node.js](https://nodejs.org) | Bundled runtime inside self-contained desktop release builds | MIT |
 | [ws](https://github.com/websockets/ws), [zod](https://zod.dev), [qrcode](https://github.com/soldair/node-qrcode), [jsonc-parser](https://github.com/microsoft/node-jsonc-parser), [smol-toml](https://github.com/squirrelchat/smol-toml), [esbuild](https://esbuild.github.io) | Local WebSocket bridge, validation, offline QR SVG, JSONC/TOML config installer, and bundling | MIT |
+| [transcribe-rs](https://github.com/cjpais/transcribe-rs), [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-rs`), [ort](https://github.com/pykeio/ort), [cpal](https://github.com/RustAudio/cpal), [arboard](https://github.com/1Password/arboard) | Offline real-time speech-to-text microservice (`services/stt-service`) supporting Whisper (MIT), NVIDIA Canary 1B v2 & Parakeet v3 (CC-BY-4.0) | MIT / Apache-2.0 / Unlicense |
+| [antirez/qwen-asr](https://github.com/antirez/qwen-asr) | Pure-C local inference engine (Apple Accelerate/NEON) for [Qwen3-ASR 1.7B & 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) Speech LLMs (Apache-2.0 weights) vendored in `services/stt-service/vendor/qwen-asr` | MIT |
 
 ## Zero AGPL / Zero Proprietary Upstream Code
 

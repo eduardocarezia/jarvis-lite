@@ -22,6 +22,10 @@ export interface JarvisPaths {
   workspacesDir: string;
   recordingsDir: string;
   recordingProtocolPath: string;
+  modelsDir: string;
+  sttConfigPath: string;
+  sttHistoryPath: string;
+  sttSecretsPath: string;
   desktopIpcEndpoint: string;
 }
 
@@ -137,6 +141,10 @@ export function buildJarvisPaths(explicitHomeDir?: string): JarvisPaths {
     workspacesDir: path.join(homeDir, "workspaces"),
     recordingsDir: path.join(homeDir, "recordings"),
     recordingProtocolPath: path.join(homeDir, "recordings", "RECORDING-PROTOCOL.md"),
+    modelsDir: path.join(homeDir, "models"),
+    sttConfigPath: path.join(homeDir, "stt-config.json"),
+    sttHistoryPath: path.join(homeDir, "stt-history.json"),
+    sttSecretsPath: path.join(secretsDir, "stt-cloud.json"),
     desktopIpcEndpoint: resolveDesktopIpcEndpoint(homeDir),
   };
 }

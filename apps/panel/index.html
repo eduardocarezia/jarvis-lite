@@ -76,10 +76,16 @@
               <div class="atmos-title">Configure o Jarvis</div>
               <div class="atmos-sub mono" id="step-progress-label">Passo 1 de 4 · PC</div>
             </div>
-            <button class="step-review" data-step="recordings" type="button" title="Revisão de ações (⌘5)">
-              Revisão
-              <span id="rec-count-badge" class="count-badge hidden">0</span>
-            </button>
+            <div class="inline-actions">
+              <button class="step-review" data-step="stt" type="button" title="Ditado por voz local (⌘5)">
+                Ditado
+                <span id="stt-dot-badge" class="stt-mini-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button class="step-review" data-step="recordings" type="button" title="Revisão de ações (⌘6)">
+                Revisão
+                <span id="rec-count-badge" class="count-badge hidden">0</span>
+              </button>
+            </div>
           </div>
 
           <nav class="dashes" role="tablist" aria-label="Passos da configuração do Jarvis">
@@ -451,6 +457,218 @@
             </div>
           </section>
 
+          <!-- DITADO POR VOZ LOCAL (REAL-TIME STT) -->
+          <section id="panel-stt" class="panel" role="tabpanel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="eyebrow">TEMPO REAL · NUVEM OU OFFLINE</div>
+                  <h2>Ditado por Voz</h2>
+                  <p class="desc">
+                    Aperte o atalho em qualquer app para transcrever sua fala em tempo real via <strong>Deepgram Nova-3</strong> (streaming ultrarrápido, igual aos vídeos) ou modelos 100% locais.
+                  </p>
+                </div>
+                <span id="stt-state-pill" class="state-tag">Verificando</span>
+              </div>
+
+              <div id="stt-error-banner" class="alert-banner hidden">
+                <div>
+                  <strong>Atenção:</strong> <span id="stt-error-text"></span>
+                </div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div class="stt-live-box" id="stt-live-box">
+                <div class="row-between">
+                  <div class="stt-live-meta">
+                    <span class="stt-live-dot" id="stt-live-dot"></span>
+                    <strong id="stt-live-title">Pronto para ditar</strong>
+                    <span class="mono desc-sm" id="stt-shortcut-chip">⌥ + Space</span>
+                  </div>
+                  <div class="inline-actions">
+                    <button id="btn-stt-toggle-live" class="btn-primary btn-sm" type="button">Testar ditado</button>
+                    <label class="switch" title="Ativar ou desativar atalho global de ditado">
+                      <input id="toggle-stt-enabled" type="checkbox" checked />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="stt-meter-track" aria-hidden="true">
+                  <div class="stt-meter-fill" id="stt-meter-fill" style="width: 0%"></div>
+                </div>
+                <div class="stt-preview" id="stt-live-preview">
+                  Pressione o atalho em qualquer aplicativo (Chrome, WhatsApp, Antigravity, Slack…) para ver as palavras surgindo ao vivo e sendo coladas no cursor.
+                </div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div class="stt-grid">
+                <div>
+                  <label class="field-label" for="select-stt-shortcut">Tecla de atalho global</label>
+                  <div class="inline-form">
+                    <select id="select-stt-shortcut" class="select">
+                      <option value="Alt+Space">Option / Alt + Space (Recomendado)</option>
+                      <option value="Super+Shift+Space">Cmd / Win + Shift + Space</option>
+                      <option value="Ctrl+Shift+Space">Ctrl + Shift + Space</option>
+                      <option value="Alt+D">Option / Alt + D</option>
+                      <option value="Alt+J">Option / Alt + J</option>
+                      <option value="F5">F5</option>
+                      <option value="F6">F6</option>
+                    </select>
+                    <button id="btn-stt-record-shortcut" class="btn-ghost btn-sm" type="button" title="Clique e aperte a combinação desejada">Gravar</button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="field-label" for="select-stt-trigger">Modo de acionamento</label>
+                  <select id="select-stt-trigger" class="select">
+                    <option value="smart">Inteligente (toque alterna · segurar solta)</option>
+                    <option value="toggle">Alternar (aperta p/ iniciar · aperta p/ parar)</option>
+                    <option value="hold">Segurar para falar (Push-to-Talk)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="field-label" for="select-stt-paste">Como colar o texto</label>
+                  <select id="select-stt-paste" class="select">
+                    <option value="realtime">Tempo real (cola no cursor enquanto falo)</option>
+                    <option value="on_stop">Ao finalizar (mostra ao vivo no Notch e cola tudo)</option>
+                    <option value="clipboard_only">Apenas copiar p/ área de transferência</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="field-label" for="select-stt-lang">Idioma principal</label>
+                  <select id="select-stt-lang" class="select">
+                    <option value="pt">Português (Brasil)</option>
+                    <option value="auto">Detecção automática</option>
+                    <option value="en">English</option>
+                    <option value="es">Español</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="list-rows compact-rows" style="margin-top: 10px">
+                <div class="list-row">
+                  <div class="row-meta">
+                    <div class="row-title">Preservar área de transferência</div>
+                    <div class="row-sub">Restaura automaticamente o que estava copiado no seu Cmd+C / Ctrl+C após colar.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="toggle-stt-preserve-clip" type="checkbox" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="list-row">
+                  <div class="row-meta">
+                    <div class="row-title">Microfone</div>
+                    <div class="row-sub">Escolha qual entrada de áudio o Jarvis deve ouvir.</div>
+                  </div>
+                  <div class="inline-actions">
+                    <select id="select-stt-device" class="select" style="max-width: 210px"></select>
+                    <button id="btn-stt-refresh-devices" class="btn-ghost btn-sm" type="button">Atualizar</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <div>
+                <div class="field-title" style="margin-bottom: 8px">Motor de transcrição</div>
+                <div class="choice-grid" role="radiogroup" aria-label="Modo de transcrição de voz">
+                  <button id="btn-stt-provider-cloud" class="choice-opt selected" data-stt-provider="cloud_deepgram" role="radio" aria-checked="true" type="button">
+                    <span class="choice-dot"></span>
+                    <span class="choice-copy">
+                      <strong>Nuvem · Deepgram Nova-3</strong>
+                      <small>Streaming nativo (~200 ms), PT-BR impecável e zero peso na CPU.</small>
+                    </span>
+                  </button>
+                  <button id="btn-stt-provider-local" class="choice-opt" data-stt-provider="local" role="radio" aria-checked="false" type="button">
+                    <span class="choice-dot"></span>
+                    <span class="choice-copy">
+                      <strong>Local Offline (custo zero)</strong>
+                      <small>Qwen3-ASR, NVIDIA Canary 1B v2, Whisper ou Parakeet na sua máquina.</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- CONFIGURAÇÃO NUVEM: DEEPGRAM NOVA-3 -->
+              <div id="stt-cloud-section" style="margin-top: 12px">
+                <div class="list-rows compact-rows">
+                  <div class="list-row">
+                    <div class="row-meta">
+                      <div class="row-title">Modelo Deepgram</div>
+                      <div class="row-sub">Nova-3 é o mesmo modelo usado nos vídeos da Automatiza AI (PT-BR + pontuação inteligente).</div>
+                    </div>
+                    <select id="select-stt-cloud-model" class="select" style="max-width: 190px">
+                      <option value="nova-3">Nova-3 (Recomendado)</option>
+                      <option value="nova-2">Nova-2</option>
+                    </select>
+                  </div>
+
+                  <div class="list-row">
+                    <div class="row-meta">
+                      <div class="row-title">Chave da API Deepgram <span id="stt-cloud-key-badge" class="row-status" style="margin-left: 6px"></span></div>
+                      <div class="row-sub" id="stt-cloud-key-sub">Detecta automaticamente <code>DEEPGRAM_API_KEY</code> do ambiente/<code>~/.gemini/.env</code> ou salve uma chave abaixo.</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="inline-form" style="margin-top: 8px">
+                  <input id="input-stt-cloud-key" class="input mono" type="password" placeholder="Cole sua DEEPGRAM_API_KEY (opcional se já estiver no .env)" autocomplete="off" />
+                  <button id="btn-stt-save-cloud-key" class="btn-primary btn-sm" type="button">Salvar chave</button>
+                  <button id="btn-stt-clear-cloud-key" class="btn-ghost btn-sm hidden" type="button">Remover salva</button>
+                </div>
+                <div id="stt-cloud-key-msg" class="ok-msg"></div>
+              </div>
+
+              <!-- CONFIGURAÇÃO LOCAL: MODELOS OFFLINE -->
+              <div id="stt-local-section" style="margin-top: 12px">
+                <div class="row-between">
+                  <div>
+                    <div class="field-title">Modelos locais (download único, sem API)</div>
+                    <p class="desc-sm">Ficam salvos apenas no seu computador. Qwen3-ASR 1.7B (Speech LLM) e NVIDIA Canary 1B v2 entregam a melhor qualidade em PT-BR.</p>
+                  </div>
+                  <button id="btn-stt-reveal-models" class="btn-ghost btn-sm" type="button">Abrir pasta</button>
+                </div>
+
+                <div id="stt-models-list" class="list-rows" style="margin-top: 8px"></div>
+              </div>
+
+              <div class="hairline"></div>
+
+              <details class="disclosure">
+                <summary class="disclosure-summary">Dicionário de termos e histórico recente</summary>
+                <div class="disclosure-body">
+                  <div>
+                    <label class="field-label" for="ta-stt-vocab">Palavras-chave / nomes próprios (melhora precisão do Whisper)</label>
+                    <textarea id="ta-stt-vocab" class="textarea mono" rows="2" placeholder="Jarvis, Automatiza AI, Antigravity, Supabase, Next.js..."></textarea>
+                    <div class="action-row">
+                      <button id="btn-stt-save-vocab" class="btn-ghost btn-sm" type="button">Salvar dicionário</button>
+                      <span id="stt-vocab-msg" class="ok-msg"></span>
+                    </div>
+                  </div>
+
+                  <div class="hairline"></div>
+
+                  <div class="row-between">
+                    <div class="field-title">Últimas transcrições</div>
+                    <button id="btn-stt-clear-history" class="btn-ghost btn-sm" type="button">Limpar histórico</button>
+                  </div>
+                  <div id="stt-history-list" class="list-rows"></div>
+                </div>
+              </details>
+
+              <div class="step-footer">
+                <button class="btn-ghost" data-step-jump="pc" type="button">← Voltar à configuração</button>
+                <span id="stt-footer-note" class="footer-note">Streaming em tempo real via Deepgram Nova-3 ou 100% offline no modo Local.</span>
+              </div>
+            </div>
+          </section>
+
           <!-- REVISÃO (GRAVAÇÕES) -->
           <section id="panel-recordings" class="panel" role="tabpanel">
             <div class="card">
@@ -565,6 +783,12 @@
             <span class="conn-dot" id="conn-dot-wa"></span>
             <span class="conn-name">WhatsApp</span>
             <span class="conn-state" id="conn-state-wa">Opcional</span>
+            <span class="conn-chev" aria-hidden="true">›</span>
+          </button>
+          <button class="conn-row" data-open-step="stt" type="button">
+            <span class="conn-dot" id="conn-dot-stt"></span>
+            <span class="conn-name">Ditado por Voz</span>
+            <span class="conn-state" id="conn-state-stt">Configurar</span>
             <span class="conn-chev" aria-hidden="true">›</span>
           </button>
         </section>

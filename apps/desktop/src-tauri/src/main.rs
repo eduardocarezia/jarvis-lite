@@ -16,7 +16,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 #[allow(unused_imports)]
 use tauri::{LogicalPosition, LogicalSize};
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const PANEL_PORT_START: u16 = 47830;
 const PANEL_PORT_END: u16 = 47839;
@@ -40,6 +40,8 @@ struct ProcessGuard {
     window_theme: Mutex<String>,
     /// Collapsed notch frame + current activity-tray extra height.
     notch_geometry: Mutex<Option<NotchGeometry>>,
+    /// Currently registered global dictation shortcut (re-registered dynamically when changed in Panel).
+    stt_shortcut: Mutex<Option<Shortcut>>,
     #[cfg(target_os = "windows")]
     job_handle: Mutex<Option<usize>>,
 }
@@ -203,6 +205,7 @@ struct RuntimeBundle {
     server_mjs: PathBuf,
     wa_bin: PathBuf,
     desktop_bin: Option<PathBuf>,
+    stt_bin: Option<PathBuf>,
     panel_dir: PathBuf,
     ext_dir: PathBuf,
 }
@@ -253,11 +256,17 @@ fn resolve_runtime_paths(app: &tauri::AppHandle) -> Option<RuntimeBundle> {
                 .into_iter()
                 .find(|p| p.exists());
 
+            let stt_name = format!("jarvis-stt{exe_ext}");
+            let stt_bin = [exe_dir.join(&stt_name), rt.join(&stt_name)]
+                .into_iter()
+                .find(|p| p.exists());
+
             return Some(RuntimeBundle {
                 node_bin,
                 server_mjs,
                 wa_bin,
                 desktop_bin,
+                stt_bin,
                 panel_dir: rt.join("panel"),
                 ext_dir: rt.join("chrome-extension"),
             });
@@ -276,11 +285,14 @@ fn resolve_runtime_paths(app: &tauri::AppHandle) -> Option<RuntimeBundle> {
                 let p = dir.join("services/desktop-service/windows/target/release/jarvis-desktop-windows.exe");
                 p.exists().then_some(p)
             };
+            let stt_p = dir.join(format!("services/stt-service/target/release/jarvis-stt{exe_ext}"));
+            let stt_bin = stt_p.exists().then_some(stt_p);
             return Some(RuntimeBundle {
                 node_bin: PathBuf::from(format!("node{exe_ext}")),
                 server_mjs: candidate,
                 wa_bin: dir.join(format!("services/whatsapp-service/bin/jarvis-lite-whatsapp{exe_ext}")),
                 desktop_bin,
+                stt_bin,
                 panel_dir: dir.join("apps/panel"),
                 ext_dir: dir.join("packages/extension/dist"),
             });
@@ -347,6 +359,9 @@ fn spawn_gateway(
 
     if let Some(ref db) = rt.desktop_bin {
         cmd.env("JARVIS_DESKTOP_BIN", db);
+    }
+    if let Some(ref sb) = rt.stt_bin {
+        cmd.env("JARVIS_STT_BIN", sb);
     }
     if let Some(app_path) = resolve_app_bundle_path() {
         cmd.env("JARVIS_APP_PATH", app_path);
@@ -1391,20 +1406,168 @@ fn is_pip_open(app: tauri::AppHandle) -> bool {
 }
 
 fn trigger_panic_http(port: u16, token: String) {
+    post_gateway_http(port, token, "/api/panic", "{}".to_string());
+}
+
+fn post_gateway_http(port: u16, token: String, path: &'static str, body: String) {
     std::thread::spawn(move || {
         if let Ok(mut stream) = TcpStream::connect_timeout(
             &format!("127.0.0.1:{port}").parse().unwrap(),
             Duration::from_millis(600),
         ) {
             use std::io::Write;
-            let body = "{}";
             let req = format!(
-                "POST /api/panic HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(req.as_bytes());
         }
     });
+}
+
+fn parse_stt_shortcut(spec: &str) -> Option<Shortcut> {
+    let mut mods = Modifiers::empty();
+    let mut key_code: Option<Code> = None;
+
+    for raw_part in spec.split('+') {
+        let part = raw_part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.to_ascii_lowercase().as_str() {
+            "alt" | "option" | "opt" => mods |= Modifiers::ALT,
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "shift" => mods |= Modifiers::SHIFT,
+            "super" | "cmd" | "command" | "meta" | "win" => mods |= Modifiers::SUPER,
+            "space" => key_code = Some(Code::Space),
+            "enter" | "return" => key_code = Some(Code::Enter),
+            "tab" => key_code = Some(Code::Tab),
+            "backquote" | "`" => key_code = Some(Code::Backquote),
+            "slash" | "/" => key_code = Some(Code::Slash),
+            "period" | "." => key_code = Some(Code::Period),
+            "comma" | "," => key_code = Some(Code::Comma),
+            "semicolon" | ";" => key_code = Some(Code::Semicolon),
+            "bracketleft" | "[" => key_code = Some(Code::BracketLeft),
+            "bracketright" | "]" => key_code = Some(Code::BracketRight),
+            "f1" => key_code = Some(Code::F1),
+            "f2" => key_code = Some(Code::F2),
+            "f3" => key_code = Some(Code::F3),
+            "f4" => key_code = Some(Code::F4),
+            "f5" => key_code = Some(Code::F5),
+            "f6" => key_code = Some(Code::F6),
+            "f7" => key_code = Some(Code::F7),
+            "f8" => key_code = Some(Code::F8),
+            "f9" => key_code = Some(Code::F9),
+            "f10" => key_code = Some(Code::F10),
+            "f11" => key_code = Some(Code::F11),
+            "f12" => key_code = Some(Code::F12),
+            s => {
+                let up = s.trim_start_matches("key").trim_start_matches("digit").to_ascii_uppercase();
+                key_code = match up.as_str() {
+                    "A" => Some(Code::KeyA),
+                    "B" => Some(Code::KeyB),
+                    "C" => Some(Code::KeyC),
+                    "D" => Some(Code::KeyD),
+                    "E" => Some(Code::KeyE),
+                    "F" => Some(Code::KeyF),
+                    "G" => Some(Code::KeyG),
+                    "H" => Some(Code::KeyH),
+                    "I" => Some(Code::KeyI),
+                    "J" => Some(Code::KeyJ),
+                    "K" => Some(Code::KeyK),
+                    "L" => Some(Code::KeyL),
+                    "M" => Some(Code::KeyM),
+                    "N" => Some(Code::KeyN),
+                    "O" => Some(Code::KeyO),
+                    "P" => Some(Code::KeyP),
+                    "Q" => Some(Code::KeyQ),
+                    "R" => Some(Code::KeyR),
+                    "S" => Some(Code::KeyS),
+                    "T" => Some(Code::KeyT),
+                    "U" => Some(Code::KeyU),
+                    "V" => Some(Code::KeyV),
+                    "W" => Some(Code::KeyW),
+                    "X" => Some(Code::KeyX),
+                    "Y" => Some(Code::KeyY),
+                    "Z" => Some(Code::KeyZ),
+                    "0" => Some(Code::Digit0),
+                    "1" => Some(Code::Digit1),
+                    "2" => Some(Code::Digit2),
+                    "3" => Some(Code::Digit3),
+                    "4" => Some(Code::Digit4),
+                    "5" => Some(Code::Digit5),
+                    "6" => Some(Code::Digit6),
+                    "7" => Some(Code::Digit7),
+                    "8" => Some(Code::Digit8),
+                    "9" => Some(Code::Digit9),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    let code = key_code?;
+    let mods_opt = if mods.is_empty() { None } else { Some(mods) };
+    Some(Shortcut::new(mods_opt, code))
+}
+
+fn load_saved_stt_shortcut_config(home_dir: &Path) -> (bool, String) {
+    let cfg_path = home_dir.join("stt-config.json");
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let enabled = val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            let shortcut = val
+                .get("shortcut")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Alt+Space".to_string());
+            return (enabled, shortcut);
+        }
+    }
+    (true, "Alt+Space".to_string())
+}
+
+fn apply_stt_shortcut(app: &tauri::AppHandle, shortcut_str: &str, enabled: bool) -> Result<(), String> {
+    let guard = app.state::<ProcessGuard>();
+    if let Ok(mut slot) = guard.stt_shortcut.lock() {
+        if let Some(prev) = slot.take() {
+            let _ = app.global_shortcut().unregister(prev);
+        }
+    }
+    if !enabled || shortcut_str.trim().is_empty() {
+        return Ok(());
+    }
+    let shortcut = parse_stt_shortcut(shortcut_str)
+        .ok_or_else(|| format!("Atalho inválido: {shortcut_str}"))?;
+    let port = guard.active_port.lock().map(|p| *p).unwrap_or(PANEL_PORT_START);
+    let token = guard.gateway_token.lock().map(|t| t.clone()).unwrap_or_default();
+
+    app.global_shortcut()
+        .on_shortcut(shortcut, move |_app, _sc, ev| {
+            let phase = match ev.state() {
+                ShortcutState::Pressed => "pressed",
+                ShortcutState::Released => "released",
+            };
+            post_gateway_http(
+                port,
+                token.clone(),
+                "/api/stt/shortcut",
+                format!(r#"{{"phase":"{phase}"}}"#),
+            );
+        })
+        .map_err(|e| format!("Não foi possível registrar atalho '{shortcut_str}': {e}"))?;
+
+    if let Ok(mut slot) = guard.stt_shortcut.lock() {
+        *slot = Some(shortcut);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_stt_shortcut(app: tauri::AppHandle, shortcut: String, enabled: bool) -> Result<serde_json::Value, String> {
+    apply_stt_shortcut(&app, &shortcut, enabled)?;
+    Ok(serde_json::json!({ "ok": true, "shortcut": shortcut, "enabled": enabled }))
 }
 
 fn main() {
@@ -1422,6 +1585,7 @@ fn main() {
             gateway_token: Mutex::new(String::new()),
             window_theme: Mutex::new("dark".to_string()),
             notch_geometry: Mutex::new(None),
+            stt_shortcut: Mutex::new(None),
             #[cfg(target_os = "windows")]
             job_handle: Mutex::new(create_kill_on_close_job()),
         })
@@ -1443,6 +1607,7 @@ fn main() {
             window_close,
             set_notch_tray_height,
             is_pip_open,
+            set_stt_shortcut,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -1524,6 +1689,10 @@ fn main() {
                 trigger_panic_http(port, panic_token.clone());
             });
 
+            // Global Local Speech-to-Text Dictation Shortcut (default: Option+Space / Alt+Space)
+            let (stt_enabled, stt_shortcut_str) = load_saved_stt_shortcut_config(&home_dir);
+            let _ = apply_stt_shortcut(&handle, &stt_shortcut_str, stt_enabled);
+
             // Once gateway is listening, immediately navigate main window (avoids any splash WebView CORS delay)
             // and spawn the native macOS Notch / Windows Jarvis Pill
             let ready_handle = handle.clone();
@@ -1553,16 +1722,23 @@ fn main() {
 
             // Menu Bar / Windows System Tray (Left-click toggles Mini-TV PiP immediately!)
             let pip_item = MenuItem::with_id(app, "pip", "Abrir / Fechar Mini-TV PiP", true, None::<&str>)?;
+            let stt_item = MenuItem::with_id(app, "stt_toggle", "Ditado por Voz (Iniciar / Parar)", true, None::<&str>)?;
             let open_item = MenuItem::with_id(app, "open", "Abrir Painel do Jarvis", true, None::<&str>)?;
             let panic_item = MenuItem::with_id(app, "panic", "Parar Tudo Agora", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Sair do Jarvis", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&pip_item, &open_item, &panic_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&pip_item, &stt_item, &open_item, &panic_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("jarvis-tray")
                 .menu(&menu)
                 .tooltip("Jarvis — Clique para abrir Mini-TV PiP")
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "pip" => toggle_pip_window_sync(app),
+                    "stt_toggle" => {
+                        let st = app.state::<ProcessGuard>();
+                        let p = st.active_port.lock().map(|v| *v).unwrap_or(PANEL_PORT_START);
+                        let t = st.gateway_token.lock().map(|v| v.clone()).unwrap_or_default();
+                        post_gateway_http(p, t, "/api/stt/shortcut", r#"{"phase":"pressed"}"#.to_string());
+                    }
                     "open" => show_main_window(app.clone()),
                     "panic" => {
                         let st = app.state::<ProcessGuard>();

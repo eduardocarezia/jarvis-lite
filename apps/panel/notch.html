@@ -438,6 +438,92 @@
       white-space: nowrap;
     }
 
+    /* ---------- Ditado por Voz em Tempo Real no Notch ---------- */
+    .mac-wrap.stt-live .led {
+      background: var(--mint);
+      box-shadow: 0 0 10px var(--mint);
+      animation: organic 0.9s ease-in-out infinite;
+      --led-glow: rgba(94, 234, 212, 0.95);
+    }
+    .mac-wrap.stt-live .led::after { animation: halo 0.9s ease-in-out infinite; }
+    .mac-wrap.stt-live .mac-body::after {
+      --glow: var(--mint);
+      opacity: 1;
+      transform: scaleX(1);
+    }
+    .mac-wrap.stt-live .status-tag { color: var(--mint); }
+    .stt-hud {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      cursor: default;
+    }
+    .stt-hud-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stt-hud-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .stt-wave {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 14px;
+    }
+    .stt-wave i {
+      display: block;
+      width: 2.5px;
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, var(--emerald), var(--mint));
+      transition: height 90ms ease-out;
+    }
+    .stt-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--tray-text);
+      white-space: nowrap;
+    }
+    .stt-timer {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      color: var(--tray-muted);
+    }
+    .stt-stop-btn {
+      border: 0;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      background: rgba(248, 113, 113, 0.16);
+      color: #FCA5A5;
+      box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.34);
+      transition: background 140ms ease;
+    }
+    .stt-stop-btn:hover { background: rgba(248, 113, 113, 0.28); }
+    html[data-theme="light"] .stt-stop-btn { color: #B91C1C; }
+    .stt-transcript {
+      font-size: 12px;
+      line-height: 1.42;
+      color: var(--tray-text);
+      max-height: 78px;
+      overflow-y: auto;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .stt-transcript .stt-committed { color: var(--tray-text); }
+    .stt-transcript .stt-interim { color: var(--mint); opacity: 0.92; }
+    .stt-transcript .stt-placeholder { color: var(--tray-muted); font-style: italic; }
+    html[data-theme="light"] .stt-transcript .stt-interim { color: #0F766E; }
+
     @media (prefers-reduced-transparency: reduce) {
       .tray { -webkit-backdrop-filter: none; backdrop-filter: none; }
       .mac-wrap.win-pill .mac-body {
@@ -571,6 +657,8 @@
     let lastEventAt = 0;
     let lastActionLogAt = 0;
     let sessionActive = false;
+    let sttLive = null; // { sessionId, state, committedText, liveText, fullText, level, durationMs }
+    let sttState = "idle";
     let pipOpen = false;
     let trayOpen = false;
     let trayBusy = Promise.resolve();
@@ -626,14 +714,65 @@
     }
 
     function setNotchState() {
-      const active = sessionActive || pipActive || hasApproval;
-      wrapEl.classList.toggle("active", active && !hasApproval);
-      wrapEl.classList.toggle("approval", hasApproval);
+      const sttOn = sttState === "listening" || sttState === "transcribing";
+      const active = sttOn || sessionActive || pipActive || hasApproval;
+      wrapEl.classList.toggle("stt-live", sttOn);
+      wrapEl.classList.toggle("active", active && !hasApproval && !sttOn);
+      wrapEl.classList.toggle("approval", hasApproval && !sttOn);
       wrapEl.classList.toggle("live-shimmer", active);
-      tagEl.textContent = active ? "Ativo" : "Ocioso";
+      tagEl.textContent = sttOn
+        ? (sttState === "transcribing" ? "Final..." : "Ouvindo")
+        : active
+          ? "Ativo"
+          : "Ocioso";
+    }
+
+    function formatSttSec(ms) {
+      const s = Math.max(0, Math.floor((ms || 0) / 1000));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
     }
 
     function renderTray() {
+      const sttOn = sttState === "listening" || sttState === "transcribing";
+      if (sttOn && sttLive) {
+        const lvl = Math.max(0.08, Math.min(1, Number(sttLive.level || 0)));
+        const mults = [0.55, 0.92, 1.0, 0.82, 0.48];
+        const bars = mults
+          .map((m, idx) => {
+            const jitter = sttState === "listening" ? ((Date.now() / 120 + idx) % 2 === 0 ? 1.0 : 0.78) : 0.35;
+            const h = Math.max(3, Math.round(3 + lvl * 11 * m * jitter));
+            return `<i style="height:${h}px"></i>`;
+          })
+          .join("");
+        const committed = String(sttLive.committedText || "").trim();
+        const interim = String(sttLive.liveText || "").trim();
+        let bodyHtml = "";
+        if (committed || interim) {
+          const cHtml = committed ? `<span class="stt-committed">${escapeHtml(committed)}</span>` : "";
+          const lHtml = interim ? `${committed ? " " : ""}<span class="stt-interim">${escapeHtml(interim)}</span>` : "";
+          bodyHtml = `${cHtml}${lHtml}`;
+        } else {
+          bodyHtml = `<span class="stt-placeholder">${sttState === "transcribing" ? "Finalizando transcrição..." : "Fale agora — transcrevendo localmente..."}</span>`;
+        }
+        trayList.innerHTML = `
+          <li class="stt-hud">
+            <div class="stt-hud-head">
+              <div class="stt-hud-left">
+                <span class="stt-wave" aria-hidden="true">${bars}</span>
+                <span class="stt-title">${sttState === "transcribing" ? "Transcrevendo..." : "Ditado ao vivo"}</span>
+                <span class="stt-timer">${formatSttSec(sttLive.durationMs)}</span>
+              </div>
+              <button type="button" class="stt-stop-btn" id="notch-stt-stop">Parar</button>
+            </div>
+            <div class="stt-transcript" id="notch-stt-transcript">${bodyHtml}</div>
+          </li>`;
+        const tr = document.getElementById("notch-stt-transcript");
+        if (tr) tr.scrollTop = tr.scrollHeight;
+        return;
+      }
+
       const visible = items.slice(0, 3);
       trayList.innerHTML = visible
         .map((it, i) => {
@@ -676,7 +815,8 @@
     }
 
     function wantTrayOpen() {
-      return sessionActive && items.length > 0 && !pipOpen;
+      const sttOn = (sttState === "listening" || sttState === "transcribing") && Boolean(sttLive);
+      return sttOn || (sessionActive && items.length > 0 && !pipOpen);
     }
 
     function syncTray() {
@@ -772,7 +912,18 @@
       scheduleIdleCheck();
     }
 
-    trayEl.addEventListener("click", () => {
+    trayEl.addEventListener("click", (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest("#notch-stt-stop")) {
+        ev.stopPropagation();
+        fetch("/api/stt/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          credentials: "same-origin",
+        }).catch(() => {});
+        return;
+      }
+      if (sttState === "listening" || sttState === "transcribing") return;
       invokeTauri("show_pip_window");
     });
 
@@ -851,6 +1002,16 @@
           status,
           fromLog: true,
         });
+      } else if (msg.type === "stt_live") {
+        sttState = msg.state || "idle";
+        sttLive = msg.live || null;
+        setNotchState();
+        void syncTray();
+      } else if (msg.type === "stt_updated" && msg.stt) {
+        sttState = msg.stt.state || "idle";
+        sttLive = msg.stt.live || null;
+        setNotchState();
+        void syncTray();
       } else if (msg.type === "permissions_updated" && msg.config?.paused === true && sessionActive) {
         finishSession(0);
       } else if (msg.type === "status" && msg.paused === true && sessionActive) {

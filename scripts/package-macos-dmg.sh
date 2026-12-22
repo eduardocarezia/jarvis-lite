@@ -69,6 +69,11 @@ chmod 755 "${APP_MACOS}/jarvis-lite-whatsapp"
 cp "${REPO_ROOT}/services/desktop-service/macos/.build/release/jarvis-desktop-macos" "${APP_MACOS}/jarvis-desktop-macos"
 chmod 755 "${APP_MACOS}/jarvis-desktop-macos"
 
+if [[ -f "${REPO_ROOT}/services/stt-service/target/release/jarvis-stt" ]]; then
+  cp "${REPO_ROOT}/services/stt-service/target/release/jarvis-stt" "${APP_MACOS}/jarvis-stt"
+  chmod 755 "${APP_MACOS}/jarvis-stt"
+fi
+
 rm -rf "${APP_RUNTIME}/panel" "${APP_RUNTIME}/chrome-extension"
 cp -RL "${REPO_ROOT}/apps/panel" "${APP_RUNTIME}/panel"
 cp -RL "${REPO_ROOT}/packages/extension/dist" "${APP_RUNTIME}/chrome-extension"
@@ -188,6 +193,9 @@ xattr -cr "${APP_PATH}" 2>/dev/null || true
 codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-node"
 codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-lite-whatsapp"
 codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-desktop-macos"
+if [[ -f "${APP_MACOS}/jarvis-stt" ]]; then
+  codesign "${SIGN_FLAGS[@]}" "${APP_MACOS}/jarvis-stt"
+fi
 codesign "${SIGN_FLAGS[@]}" "${APP_PATH}"
 codesign --verify --deep --strict "${APP_PATH}"
 if [[ -n "${SIGN_KEYCHAIN}" ]]; then

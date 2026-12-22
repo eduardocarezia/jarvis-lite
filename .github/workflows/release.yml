@@ -72,6 +72,8 @@ jobs:
           check-latest: true
           cache: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Ensure cmake is installed (for whisper-rs-sys)
+        run: command -v cmake >/dev/null 2>&1 || brew install cmake
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm typecheck
@@ -112,7 +114,7 @@ jobs:
           body: |
             ## Jarvis ${{ github.ref_name }}
 
-            Controle de PC em segundo plano (5 camadas off-focus + aprovação 1-clique na Camada 4), Google Chrome com Sidebar de demandas pro seu harness, WhatsApp local e Gravação Compactada de Revisão via FFmpeg — tudo 100% local, open-source (MIT) via MCP (26 ferramentas).
+            Controle de PC em segundo plano (5 camadas off-focus + aprovação 1-clique na Camada 4), Google Chrome com Sidebar de demandas pro seu harness, WhatsApp local, **Ditado por Voz em Tempo Real (Deepgram Nova-3 streaming + modelos 100% offline Qwen3-ASR / NVIDIA Canary 1B v2 / Whisper / Parakeet)** e Gravação Compactada de Revisão via FFmpeg — open-source (MIT) via MCP.
 
             ### Downloads prontos (zero Node.js / zero Go)
             - **Windows (Instalador):** `Jarvis-*-x64-setup.exe`

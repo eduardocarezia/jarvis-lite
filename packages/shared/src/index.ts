@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-export const JARVIS_VERSION = "1.2.1";
+export const JARVIS_VERSION = "1.3.0";
 export const JARVIS_LITE_VERSION = JARVIS_VERSION;
 export const JARVIS_PRODUCT_NAME = "Jarvis";
 export const DEFAULT_BRIDGE_HOST = "127.0.0.1";
@@ -587,6 +587,103 @@ export interface WhatsAppStatusSnapshot {
   error?: string;
 }
 
+// ---- Local Real-Time Speech-to-Text (Ditado Local MIT) ----
+
+export type SttProviderMode = "cloud_deepgram" | "local";
+
+export type SttCloudModelId = "nova-3" | "nova-2";
+
+export type SttEngineId = "qwen" | "canary" | "whisper" | "parakeet";
+
+export type SttModelId =
+  | "qwen3-asr-1.7b"
+  | "qwen3-asr-0.6b"
+  | "canary-1b-v2-int8"
+  | "whisper-large-v3-turbo-q5_0"
+  | "whisper-small-q5_1"
+  | "parakeet-tdt-0.6b-v3-int8";
+
+export type SttTriggerMode = "smart" | "toggle" | "hold";
+
+export type SttPasteMode = "realtime" | "on_stop" | "clipboard_only";
+
+export type SttLifecycleState =
+  | "idle"
+  | "loading_model"
+  | "listening"
+  | "transcribing"
+  | "downloading"
+  | "error";
+
+export interface SttModelDescriptor {
+  id: SttModelId;
+  engine: SttEngineId;
+  name: string;
+  description: string;
+  sizeMb: number;
+  license: string;
+  recommendedForPtBr?: boolean;
+  downloaded: boolean;
+  downloading?: boolean;
+  downloadProgress?: number;
+  localPath?: string;
+}
+
+export interface SttConfig {
+  enabled: boolean;
+  provider: SttProviderMode;
+  cloudModel: SttCloudModelId;
+  shortcut: string;
+  triggerMode: SttTriggerMode;
+  pasteMode: SttPasteMode;
+  preserveClipboard: boolean;
+  modelId: SttModelId;
+  language: string;
+  inputDevice?: string;
+  customVocabulary: string;
+  autoLoadOnStartup: boolean;
+}
+
+export interface SttHistoryItem {
+  id: string;
+  timestamp: number;
+  text: string;
+  modelId: string;
+  durationMs: number;
+  pasted: boolean;
+}
+
+export interface SttLiveSession {
+  sessionId: string;
+  state: "listening" | "transcribing";
+  committedText: string;
+  liveText: string;
+  fullText: string;
+  level: number;
+  durationMs: number;
+  startedAt: number;
+}
+
+export interface SttStatusSnapshot {
+  available: boolean;
+  binaryFound: boolean;
+  serviceRunning: boolean;
+  state: SttLifecycleState;
+  loadedModelId: SttModelId | null;
+  downloadingModelId: SttModelId | null;
+  downloadProgress: number;
+  downloadMessage?: string;
+  error?: string;
+  cloudKeyConfigured: boolean;
+  cloudKeySource: "saved" | "env" | "gemini_env" | "none";
+  cloudKeyMasked?: string;
+  config: SttConfig;
+  models: SttModelDescriptor[];
+  devices: string[];
+  live: SttLiveSession | null;
+  history: SttHistoryItem[];
+}
+
 // ---- Unified Jarvis Status & Panel Events ----
 
 export type McpClientId =
@@ -644,6 +741,7 @@ export interface LiteStatusSnapshot {
   harnessBridges: HarnessBridgeDescriptor[];
   harnessRuns: HarnessRunRecord[];
   recordings: RecordingsSnapshot;
+  stt: SttStatusSnapshot;
 }
 
 export type PanelStreamEvent =
@@ -664,6 +762,8 @@ export type PanelStreamEvent =
   | { type: "harness_chunk"; runId: string; stream: "stdout" | "stderr"; chunk: string }
   | { type: "harness_failover"; fromRunId: string; toRunId: string; fromName: string; toName: string; reason: string }
   | { type: "recordings_updated"; recordings: RecordingsSnapshot }
+  | { type: "stt_updated"; stt: SttStatusSnapshot }
+  | { type: "stt_live"; live: SttLiveSession | null; state: SttLifecycleState }
   | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] }
   | { type: "chrome_pip_frame"; frame: ChromePipFramePayload };
 

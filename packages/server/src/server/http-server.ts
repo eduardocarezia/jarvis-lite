@@ -16,6 +16,8 @@ import {
   type McpClientId,
   type PermissionConfig,
   type RecordingConfig,
+  type SttConfig,
+  type SttModelId,
 } from "@jarvis-lite/shared";
 import type { ChromeHubService } from "../services/chrome-hub.service.js";
 import type { DesktopControlService } from "../services/desktop-control.service.js";
@@ -26,6 +28,7 @@ import { createJarvisLiteMcpServer } from "../services/mcp-tools.service.js";
 import type { PermissionService } from "../services/permission.service.js";
 import type { SessionRecorderService } from "../services/recording.service.js";
 import type { SecurityService } from "../services/security.service.js";
+import type { SttSupervisorService } from "../services/stt-supervisor.service.js";
 import type { WhatsAppSupervisorService } from "../services/whatsapp-supervisor.service.js";
 
 export interface LiteServerOptions {
@@ -39,6 +42,7 @@ export interface LiteServerOptions {
   installer: McpInstallerService;
   harness: HarnessBridgeService;
   recorder: SessionRecorderService;
+  stt?: SttSupervisorService;
   panelDir?: string;
   onPanicAll?: () => Promise<void>;
 }
@@ -158,7 +162,7 @@ export function createLiteServer(opts: LiteServerOptions): {
   start: () => Promise<void>;
   stop: () => Promise<void>;
 } {
-  const { host, port, hub, desktop, permissions, security, whatsapp, installer, harness, recorder, onPanicAll } = opts;
+  const { host, port, hub, desktop, permissions, security, whatsapp, installer, harness, recorder, stt, onPanicAll } = opts;
   const mediaService = new MediaDownloadService(hub);
   const panelDir = resolvePanelDir(opts.panelDir);
 
@@ -204,6 +208,37 @@ export function createLiteServer(opts: LiteServerOptions): {
       harnessBridges: harness.listBridges(),
       harnessRuns: harness.listRuns(),
       recordings: recorder.getSnapshot(),
+      stt: stt
+        ? stt.getSnapshot()
+        : {
+            available: false,
+            binaryFound: false,
+            serviceRunning: false,
+            state: "idle",
+            loadedModelId: null,
+            downloadingModelId: null,
+            downloadProgress: 0,
+            config: {
+              enabled: false,
+              provider: "local",
+              cloudModel: "nova-3",
+              shortcut: "Alt+Space",
+              triggerMode: "smart",
+              pasteMode: "realtime",
+              preserveClipboard: true,
+              modelId: "qwen3-asr-1.7b",
+              language: "pt",
+              inputDevice: "",
+              customVocabulary: "",
+              autoLoadOnStartup: true,
+            },
+            cloudKeyConfigured: false,
+            cloudKeySource: "none",
+            models: [],
+            devices: [],
+            live: null,
+            history: [],
+          },
     };
   }
 
@@ -822,6 +857,87 @@ export function createLiteServer(opts: LiteServerOptions): {
         const result = installer.configureClient(body.clientId);
         sendJson(res, 200, { ...result, clients: installer.listClients() });
         return;
+      }
+
+      // ---- Local Real-Time Speech-to-Text (Ditado Local) ----
+      if (pathname.startsWith("/api/stt")) {
+        if (!stt) {
+          sendJson(res, 503, { ok: false, error: "Serviço de Ditado local não inicializado." });
+          return;
+        }
+        if (pathname === "/api/stt/status" && req.method === "GET") {
+          sendJson(res, 200, stt.getSnapshot());
+          return;
+        }
+        if (pathname === "/api/stt/config" && req.method === "PUT") {
+          const body = await readJsonBody<Partial<SttConfig>>(req);
+          sendJson(res, 200, { ok: true, stt: await stt.updateConfig(body) });
+          return;
+        }
+        if (pathname === "/api/stt/cloud-key" && req.method === "POST") {
+          const body = await readJsonBody<{ apiKey?: string }>(req);
+          sendJson(res, 200, { ok: true, stt: stt.saveCloudKey(String(body.apiKey ?? "")) });
+          return;
+        }
+        if (pathname === "/api/stt/devices" && req.method === "POST") {
+          const devices = await stt.refreshDevices();
+          sendJson(res, 200, { ok: true, devices, stt: stt.getSnapshot() });
+          return;
+        }
+        if (pathname === "/api/stt/models/download" && req.method === "POST") {
+          const body = await readJsonBody<{ modelId?: SttModelId }>(req);
+          if (!body.modelId) {
+            sendJson(res, 400, { ok: false, error: "modelId é obrigatório." });
+            return;
+          }
+          // Kick off download asynchronously so UI receives streaming progress via WebSocket immediately
+          void stt.downloadModel(body.modelId).catch(() => {});
+          sendJson(res, 202, { ok: true, stt: stt.getSnapshot() });
+          return;
+        }
+        if (pathname === "/api/stt/models/cancel-download" && req.method === "POST") {
+          sendJson(res, 200, { ok: true, stt: stt.cancelDownload() });
+          return;
+        }
+        if (pathname === "/api/stt/models/delete" && req.method === "POST") {
+          const body = await readJsonBody<{ modelId?: SttModelId }>(req);
+          if (!body.modelId) {
+            sendJson(res, 400, { ok: false, error: "modelId é obrigatório." });
+            return;
+          }
+          sendJson(res, 200, { ok: true, stt: await stt.deleteModel(body.modelId) });
+          return;
+        }
+        if (pathname === "/api/stt/start" && req.method === "POST") {
+          sendJson(res, 200, { ok: true, stt: await stt.startDictation() });
+          return;
+        }
+        if (pathname === "/api/stt/stop" && req.method === "POST") {
+          sendJson(res, 200, { ok: true, stt: await stt.stopDictation() });
+          return;
+        }
+        if (pathname === "/api/stt/cancel" && req.method === "POST") {
+          sendJson(res, 200, { ok: true, stt: await stt.cancelDictation() });
+          return;
+        }
+        if (pathname === "/api/stt/shortcut" && req.method === "POST") {
+          const body = await readJsonBody<{ phase?: "pressed" | "released" }>(req);
+          const phase = body.phase === "released" ? "released" : "pressed";
+          const snap = await stt.handleShortcutEvent(phase).catch((err) => {
+            throw err;
+          });
+          sendJson(res, 200, { ok: true, stt: snap });
+          return;
+        }
+        if (pathname === "/api/stt/history/clear" && req.method === "POST") {
+          sendJson(res, 200, { ok: true, stt: stt.clearHistory() });
+          return;
+        }
+        if (pathname === "/api/stt/reveal-models" && req.method === "POST") {
+          const opened = await stt.revealModelsFolder();
+          sendJson(res, 200, { ok: opened });
+          return;
+        }
       }
 
       sendJson(res, 404, { error: "Endpoint não encontrado." });

@@ -37,6 +37,10 @@ Copy-Item (Join-Path $RepoRoot "packages\server\dist-bundle\server.mjs") (Join-P
 Copy-Item (Join-Path $RepoRoot "packages\server\dist-bundle\mcp-stdio.mjs") (Join-Path $RuntimeStage "mcp-stdio.mjs")
 Copy-Item (Join-Path $RepoRoot "services\whatsapp-service\bin\jarvis-lite-whatsapp.exe") (Join-Path $RuntimeStage "jarvis-lite-whatsapp.exe")
 Copy-Item (Join-Path $RepoRoot "services\desktop-service\windows\target\release\jarvis-desktop-windows.exe") (Join-Path $RuntimeStage "jarvis-desktop-windows.exe")
+$SttExe = Join-Path $RepoRoot "services\stt-service\target\release\jarvis-stt.exe"
+if (Test-Path $SttExe) {
+  Copy-Item $SttExe (Join-Path $RuntimeStage "jarvis-stt.exe")
+}
 Copy-Item (Join-Path $RepoRoot "apps\panel") (Join-Path $RuntimeStage "panel") -Recurse
 Copy-Item (Join-Path $RepoRoot "packages\extension\dist") (Join-Path $RuntimeStage "chrome-extension") -Recurse
 
