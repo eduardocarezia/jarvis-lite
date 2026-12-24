@@ -642,6 +642,15 @@
 
     wrapEl.addEventListener("click", () => {
       flashNotchClick();
+      if (sttState === "listening" || sttState === "transcribing") {
+        fetch("/api/stt/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          credentials: "same-origin",
+        }).catch(() => {});
+        return;
+      }
       invokeTauri("toggle_pip_window");
     });
 
@@ -675,6 +684,7 @@
     let sttState = "idle";
     let sttProvider = "cloud_deepgram";
     let sttCloudModel = "nova-3";
+    let sttPasteMode = "realtime";
     let pipOpen = false;
     let trayOpen = false;
     let trayBusy = Promise.resolve();
@@ -841,7 +851,9 @@
 
     function wantTrayOpen() {
       const sttOn = (sttState === "listening" || sttState === "transcribing") && Boolean(sttLive);
-      return sttOn || (sessionActive && items.length > 0 && !pipOpen);
+      // No modo tempo real o texto vai direto para o input ativo — não abre caixa de transcrição lá em cima
+      const showSttTray = sttOn && sttPasteMode !== "realtime";
+      return showSttTray || (sessionActive && items.length > 0 && !pipOpen);
     }
 
     function syncTray() {
@@ -1032,6 +1044,7 @@
         sttLive = msg.live || null;
         if (msg.provider) sttProvider = msg.provider;
         if (msg.cloudModel) sttCloudModel = msg.cloudModel;
+        if (msg.pasteMode) sttPasteMode = msg.pasteMode;
         setNotchState();
         void syncTray();
       } else if (msg.type === "stt_updated" && msg.stt) {
@@ -1039,6 +1052,7 @@
         sttLive = msg.stt.live || null;
         if (msg.stt.config?.provider) sttProvider = msg.stt.config.provider;
         if (msg.stt.config?.cloudModel) sttCloudModel = msg.stt.config.cloudModel;
+        if (msg.stt.config?.pasteMode) sttPasteMode = msg.stt.config.pasteMode;
         setNotchState();
         void syncTray();
       } else if (msg.type === "permissions_updated" && msg.config?.paused === true && sessionActive) {
@@ -1065,6 +1079,7 @@
         if (!stt) return;
         if (stt.config?.provider) sttProvider = stt.config.provider;
         if (stt.config?.cloudModel) sttCloudModel = stt.config.cloudModel;
+        if (stt.config?.pasteMode) sttPasteMode = stt.config.pasteMode;
       })
       .catch(() => {});
 

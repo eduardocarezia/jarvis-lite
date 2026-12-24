@@ -39,11 +39,24 @@ impl PasteSession {
         cb.set_text(text.to_string())
             .map_err(|e| format!("Erro ao copiar texto para clipboard: {e}"))?;
         // Brief pause so macOS/Windows pasteboard finishes committing before Cmd+V / Ctrl+V
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(14));
         send_paste_keystroke()?;
         // Wait so target app reads the pasteboard before another chunk or restore
-        thread::sleep(Duration::from_millis(45));
+        thread::sleep(Duration::from_millis(26));
         self.did_paste = true;
+        Ok(())
+    }
+
+    /// Replace trailing uncommitted characters in the active input via clean backspaces + paste.
+    pub fn apply_delta(&mut self, backspaces: usize, text: &str) -> Result<(), String> {
+        if backspaces > 0 {
+            send_backspaces(backspaces)?;
+            thread::sleep(Duration::from_millis(12));
+            self.did_paste = true;
+        }
+        if !text.is_empty() {
+            self.paste_chunk(text)?;
+        }
         Ok(())
     }
 
@@ -75,22 +88,26 @@ impl PasteSession {
 }
 
 #[cfg(target_os = "macos")]
-fn send_paste_keystroke() -> Result<(), String> {
-    // CoreGraphics CGEvent keyboard paste: Command + V (virtual keycode 9 on ANSI/ISO macOS keyboards)
-    #[repr(C)]
-    struct __CGEventSource(std::ffi::c_void);
-    #[repr(C)]
-    struct __CGEvent(std::ffi::c_void);
+mod mac_cg {
+    use std::thread;
+    use std::time::Duration;
 
-    type CGEventSourceRef = *mut __CGEventSource;
-    type CGEventRef = *mut __CGEvent;
-    type CGKeyCode = u16;
-    type CGEventFlags = u64;
+    #[repr(C)]
+    pub struct __CGEventSource(std::ffi::c_void);
+    #[repr(C)]
+    pub struct __CGEvent(std::ffi::c_void);
 
-    const K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE: i32 = 1;
-    const K_CG_HID_EVENT_TAP: u32 = 0;
-    const K_CG_EVENT_FLAG_MASK_COMMAND: CGEventFlags = 0x0010_0000;
-    const KEYCODE_V: CGKeyCode = 9;
+    pub type CGEventSourceRef = *mut __CGEventSource;
+    pub type CGEventRef = *mut __CGEvent;
+    pub type CGKeyCode = u16;
+    pub type CGEventFlags = u64;
+
+    // Private state (-1) isolates synthetic events from physically held modifier keys (e.g. Option/Control during Push-to-Talk)
+    pub const K_CG_EVENT_SOURCE_STATE_PRIVATE: i32 = -1;
+    pub const K_CG_HID_EVENT_TAP: u32 = 0;
+    pub const K_CG_EVENT_FLAG_MASK_COMMAND: CGEventFlags = 0x0010_0000;
+    pub const KEYCODE_V: CGKeyCode = 9;
+    pub const KEYCODE_DELETE: CGKeyCode = 51;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -105,32 +122,48 @@ fn send_paste_keystroke() -> Result<(), String> {
         fn CFRelease(cf: *mut std::ffi::c_void);
     }
 
-    unsafe {
-        let src = CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE);
-        let down = CGEventCreateKeyboardEvent(src, KEYCODE_V, true);
-        let up = CGEventCreateKeyboardEvent(src, KEYCODE_V, false);
-        if down.is_null() || up.is_null() {
-            if !down.is_null() {
-                CFRelease(down as *mut _);
+    pub fn post_key(keycode: CGKeyCode, flags: CGEventFlags) -> Result<(), String> {
+        unsafe {
+            let src = CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE);
+            let down = CGEventCreateKeyboardEvent(src, keycode, true);
+            let up = CGEventCreateKeyboardEvent(src, keycode, false);
+            if down.is_null() || up.is_null() {
+                if !down.is_null() {
+                    CFRelease(down as *mut _);
+                }
+                if !up.is_null() {
+                    CFRelease(up as *mut _);
+                }
+                if !src.is_null() {
+                    CFRelease(src as *mut _);
+                }
+                return Err("Falha ao criar CGEvent de teclado (verifique permissão de Acessibilidade).".into());
             }
-            if !up.is_null() {
-                CFRelease(up as *mut _);
-            }
+            CGEventSetFlags(down, flags);
+            CGEventSetFlags(up, flags);
+            CGEventPost(K_CG_HID_EVENT_TAP, down);
+            thread::sleep(Duration::from_millis(5));
+            CGEventPost(K_CG_HID_EVENT_TAP, up);
+            CFRelease(down as *mut _);
+            CFRelease(up as *mut _);
             if !src.is_null() {
                 CFRelease(src as *mut _);
             }
-            return Err("Falha ao criar CGEvent para Cmd+V (verifique permissão de Acessibilidade).".into());
         }
-        CGEventSetFlags(down, K_CG_EVENT_FLAG_MASK_COMMAND);
-        CGEventSetFlags(up, K_CG_EVENT_FLAG_MASK_COMMAND);
-        CGEventPost(K_CG_HID_EVENT_TAP, down);
-        thread::sleep(Duration::from_millis(8));
-        CGEventPost(K_CG_HID_EVENT_TAP, up);
-        CFRelease(down as *mut _);
-        CFRelease(up as *mut _);
-        if !src.is_null() {
-            CFRelease(src as *mut _);
-        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn send_paste_keystroke() -> Result<(), String> {
+    mac_cg::post_key(mac_cg::KEYCODE_V, mac_cg::K_CG_EVENT_FLAG_MASK_COMMAND)
+}
+
+#[cfg(target_os = "macos")]
+fn send_backspaces(count: usize) -> Result<(), String> {
+    for _ in 0..count {
+        mac_cg::post_key(mac_cg::KEYCODE_DELETE, 0)?;
+        thread::sleep(Duration::from_millis(5));
     }
     Ok(())
 }
@@ -176,7 +209,54 @@ fn send_paste_keystroke() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn send_backspaces(count: usize) -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_BACK,
+    };
+
+    fn kb_input(vk: u16, key_up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if key_up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    let mut inputs = Vec::with_capacity(count * 2);
+    for _ in 0..count {
+        inputs.push(kb_input(VK_BACK, false));
+        inputs.push(kb_input(VK_BACK, true));
+    }
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let sent = SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
+        if sent == 0 {
+            return Err("Falha ao enviar Backspace via SendInput.".into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn send_paste_keystroke() -> Result<(), String> {
     Err("Colagem automática não suportada nesta plataforma.".into())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn send_backspaces(_count: usize) -> Result<(), String> {
+    Err("Edição automática não suportada nesta plataforma.".into())
 }

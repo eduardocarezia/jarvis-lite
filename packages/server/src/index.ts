@@ -151,6 +151,7 @@ async function main() {
         state,
         provider: cfg.provider,
         cloudModel: cfg.cloudModel,
+        pasteMode: cfg.pasteMode,
       });
     },
   });

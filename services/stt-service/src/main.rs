@@ -71,6 +71,10 @@ enum Command {
     PasteChunk {
         text: String,
     },
+    ApplyDelta {
+        backspaces: usize,
+        text: String,
+    },
     FinishStream {
         #[serde(rename = "clipboardOnlyText")]
         clipboard_only_text: Option<String>,
@@ -727,6 +731,21 @@ fn main() {
                         let mut ps = PasteSession::begin(true);
                         if let Err(e) = ps.paste_chunk(&text) {
                             eprintln!("[jarvis-stt] ad-hoc paste error: {e}");
+                        }
+                        ps.finish();
+                    }
+                }
+            }
+            Command::ApplyDelta { backspaces, text } => {
+                if let Ok(mut guard) = stream_paste.lock() {
+                    if let Some(ref mut ps) = *guard {
+                        if let Err(e) = ps.apply_delta(backspaces, &text) {
+                            eprintln!("[jarvis-stt] stream delta error: {e}");
+                        }
+                    } else {
+                        let mut ps = PasteSession::begin(true);
+                        if let Err(e) = ps.apply_delta(backspaces, &text) {
+                            eprintln!("[jarvis-stt] ad-hoc delta error: {e}");
                         }
                         ps.finish();
                     }

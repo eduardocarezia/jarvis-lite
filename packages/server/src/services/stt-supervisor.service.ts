@@ -243,6 +243,10 @@ interface CloudSessionState {
   pendingChunks: Buffer[];
   committedText: string;
   liveText: string;
+  /** Exact text currently typed into the focused input during realtime streaming */
+  typedInInput: string;
+  lastLiveSyncAt: number;
+  liveSyncTimer: NodeJS.Timeout | null;
   startedAt: number;
   lastLevelEmitAt: number;
   pastedAny: boolean;
@@ -257,6 +261,18 @@ const VALID_TRIGGER_MODES = new Set<SttTriggerMode>(["smart", "toggle", "hold"])
 const VALID_PASTE_MODES = new Set<SttPasteMode>(["realtime", "on_stop", "clipboard_only"]);
 const VALID_MODEL_IDS = new Set<SttModelId>(STT_MODEL_CATALOG.map((m) => m.id));
 const MAX_HISTORY_ITEMS = 50;
+
+export function computeTextDelta(prev: string, next: string): { backspaces: number; insert: string } {
+  const a = Array.from(prev);
+  const b = Array.from(next);
+  let i = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (i < minLen && a[i] === b[i]) i += 1;
+  return {
+    backspaces: a.length - i,
+    insert: b.slice(i).join(""),
+  };
+}
 
 function formatChunkForPaste(alreadyCommitted: string, newChunk: string): string {
   const clean = newChunk.trim();
@@ -872,6 +888,10 @@ export class SttSupervisorService {
     const cs = this.cloudSession;
     if (!cs) return;
     this.cloudSession = null;
+    if (cs.liveSyncTimer) {
+      clearTimeout(cs.liveSyncTimer);
+      cs.liveSyncTimer = null;
+    }
     if (cs.finalizeTimer) {
       clearTimeout(cs.finalizeTimer);
       cs.finalizeTimer = null;
@@ -883,10 +903,49 @@ export class SttSupervisorService {
     } catch {}
   }
 
+  private syncCloudRealtimeInput(cs: CloudSessionState, immediate: boolean): void {
+    if (this.config.pasteMode !== "realtime" || cs.cancelled) return;
+    if (!this.child || !this.workerReady) return;
+
+    const flush = () => {
+      if (cs.liveSyncTimer) {
+        clearTimeout(cs.liveSyncTimer);
+        cs.liveSyncTimer = null;
+      }
+      if (cs.cancelled || !this.child || !this.workerReady) return;
+      const target = joinCommittedAndLive(cs.committedText, cs.liveText);
+      if (target === cs.typedInInput) return;
+      const { backspaces, insert } = computeTextDelta(cs.typedInInput, target);
+      if (backspaces === 0 && !insert) return;
+      try {
+        this.sendCommand({ cmd: "apply_delta", backspaces, text: insert });
+        cs.typedInInput = target;
+        cs.lastLiveSyncAt = Date.now();
+        cs.pastedAny = true;
+      } catch {}
+    };
+
+    if (immediate) {
+      flush();
+      return;
+    }
+
+    const elapsed = Date.now() - cs.lastLiveSyncAt;
+    if (elapsed >= 120) {
+      flush();
+    } else if (!cs.liveSyncTimer) {
+      cs.liveSyncTimer = setTimeout(flush, Math.max(25, 120 - elapsed));
+    }
+  }
+
   private finalizeCloudSession(cancelled: boolean): void {
     const cs = this.cloudSession;
     if (!cs) return;
     this.cloudSession = null;
+    if (cs.liveSyncTimer) {
+      clearTimeout(cs.liveSyncTimer);
+      cs.liveSyncTimer = null;
+    }
     if (cs.finalizeTimer) {
       clearTimeout(cs.finalizeTimer);
       cs.finalizeTimer = null;
@@ -902,14 +961,19 @@ export class SttSupervisorService {
     if (!cancelled && cs.liveText.trim()) {
       const tailPaste = formatChunkForPaste(finalText, cs.liveText);
       finalText += tailPaste;
-      if (this.config.pasteMode === "realtime" && tailPaste && this.child && this.workerReady) {
+    }
+    finalText = finalText.trim();
+
+    if (!cancelled && this.config.pasteMode === "realtime" && finalText !== cs.typedInInput && this.child && this.workerReady) {
+      const { backspaces, insert } = computeTextDelta(cs.typedInInput, finalText);
+      if (backspaces > 0 || insert) {
         try {
-          this.sendCommand({ cmd: "paste_chunk", text: tailPaste });
+          this.sendCommand({ cmd: "apply_delta", backspaces, text: insert });
+          cs.typedInInput = finalText;
           cs.pastedAny = true;
         } catch {}
       }
     }
-    finalText = finalText.trim();
 
     let clipboardOnlyText: string | null = null;
     if (!cancelled && finalText) {
@@ -994,6 +1058,9 @@ export class SttSupervisorService {
       pendingChunks: [],
       committedText: "",
       liveText: "",
+      typedInInput: "",
+      lastLiveSyncAt: 0,
+      liveSyncTimer: null,
       startedAt: Date.now(),
       lastLevelEmitAt: 0,
       pastedAny: false,
@@ -1057,15 +1124,11 @@ export class SttSupervisorService {
           if (transcript) {
             const toPaste = formatChunkForPaste(cs.committedText, transcript);
             cs.committedText += toPaste;
-            if (this.config.pasteMode === "realtime" && toPaste && this.child && this.workerReady) {
-              try {
-                this.sendCommand({ cmd: "paste_chunk", text: toPaste });
-                cs.pastedAny = true;
-              } catch {}
-            }
           }
-        } else {
+          this.syncCloudRealtimeInput(cs, true);
+        } else if (transcript) {
           cs.liveText = transcript;
+          this.syncCloudRealtimeInput(cs, false);
         }
 
         if (this.live) {

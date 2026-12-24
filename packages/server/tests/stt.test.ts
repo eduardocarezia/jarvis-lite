@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SttSupervisorService, STT_MODEL_CATALOG } from "../src/services/stt-supervisor.service.js";
+import { SttSupervisorService, STT_MODEL_CATALOG, computeTextDelta } from "../src/services/stt-supervisor.service.js";
 
 function makeTempHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-stt-test-"));
@@ -129,4 +129,15 @@ test("SttSupervisorService supports modifier-only shortcuts and recovers cleanly
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("computeTextDelta calculates minimal backspaces and insertions for live streaming input", () => {
+  assert.deepEqual(computeTextDelta("", "Testando"), { backspaces: 0, insert: "Testando" });
+  assert.deepEqual(computeTextDelta("Testando", "Testando o ditado"), { backspaces: 0, insert: " o ditado" });
+  assert.deepEqual(computeTextDelta("Testando o ditado um", "Testando o ditado 1, 2"), {
+    backspaces: 2,
+    insert: "1, 2",
+  });
+  assert.deepEqual(computeTextDelta("Olá ação", "Olá ação!"), { backspaces: 0, insert: "!" });
+  assert.deepEqual(computeTextDelta("Olá", "Olá"), { backspaces: 0, insert: "" });
 });

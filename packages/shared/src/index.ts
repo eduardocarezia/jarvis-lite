@@ -769,6 +769,7 @@ export type PanelStreamEvent =
       state: SttLifecycleState;
       provider?: SttProviderMode;
       cloudModel?: SttCloudModelId;
+      pasteMode?: SttPasteMode;
     }
   | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] }
   | { type: "chrome_pip_frame"; frame: ChromePipFramePayload };
