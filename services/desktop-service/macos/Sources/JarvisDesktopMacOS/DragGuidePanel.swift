@@ -343,7 +343,7 @@ public final class DragGuidePanelController {
         root.addSubview(heading)
 
         let descText = isScreen
-            ? "Segure o ícone ao lado e solte direto na lista de Gravação de Tela (habilita Mini-TV PiP e OCR)."
+            ? "Segure o ícone ao lado e solte direto na lista de Gravação de Tela (habilita a Tela do Jarvis e OCR)."
             : "Segure o ícone ao lado e solte direto na lista de Acessibilidade (1 arraste, sem precisar clicar antes)."
         let desc = NSTextField(wrappingLabelWithString: descText)
         desc.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)

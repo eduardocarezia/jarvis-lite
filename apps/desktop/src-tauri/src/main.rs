@@ -9,8 +9,9 @@ use std::fs;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[allow(unused_imports)]
@@ -22,8 +23,8 @@ const PANEL_PORT_START: u16 = 47830;
 const PANEL_PORT_END: u16 = 47839;
 
 /// Main window modes: (width, height, min_width, min_height) in logical points.
-const MAIN_MODE_SETUP: (f64, f64, f64, f64) = (720.0, 660.0, 640.0, 540.0);
-const MAIN_MODE_COMPACT: (f64, f64, f64, f64) = (400.0, 580.0, 360.0, 440.0);
+const MAIN_MODE_SETUP: (f64, f64, f64, f64) = (740.0, 680.0, 520.0, 480.0);
+const MAIN_MODE_COMPACT: (f64, f64, f64, f64) = (400.0, 580.0, 340.0, 420.0);
 /// Single squircle radius shared by the PiP + drag-guide glass panels (must match the CSS radius).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const GLASS_RADIUS: f64 = 20.0;
@@ -42,12 +43,19 @@ struct ProcessGuard {
     notch_geometry: Mutex<Option<NotchGeometry>>,
     /// Currently registered global dictation shortcut (re-registered dynamically when changed in Panel).
     stt_shortcut: Mutex<Option<Shortcut>>,
+    /// Stop signal for the active native modifier-only dictation shortcut monitor thread (if any).
+    stt_modifier_stop: Mutex<Option<Arc<AtomicBool>>>,
     #[cfg(target_os = "windows")]
     job_handle: Mutex<Option<usize>>,
 }
 
 impl ProcessGuard {
     fn kill_all(&self) {
+        if let Ok(mut stop_slot) = self.stt_modifier_stop.lock() {
+            if let Some(flag) = stop_slot.take() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
         #[cfg(target_os = "windows")]
         {
             if let Ok(mut job) = self.job_handle.lock() {
@@ -1025,7 +1033,7 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     }
 
     let builder = WebviewWindowBuilder::new(app, "pip", WebviewUrl::External(parsed))
-        .title("Mini-TV Jarvis")
+        .title("Tela do Jarvis")
         .inner_size(width, height)
         .min_inner_size(PIP_MIN_SIZE.0, PIP_MIN_SIZE.1)
         .position(x, y)
@@ -1066,6 +1074,10 @@ fn ensure_pip_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
 
 #[tauri::command]
 fn show_main_window(app: tauri::AppHandle) {
+    // Always close Tela do Jarvis (PiP) when opening the main settings panel so it never lingers on top.
+    if let Some(pip) = app.get_webview_window("pip") {
+        let _ = pip.close();
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -1425,8 +1437,33 @@ fn post_gateway_http(port: u16, token: String, path: &'static str, body: String)
     });
 }
 
-fn parse_stt_shortcut(spec: &str) -> Option<Shortcut> {
+const MOD_BIT_SHIFT: u8 = 1 << 0;
+const MOD_BIT_CTRL: u8 = 1 << 1;
+const MOD_BIT_ALT: u8 = 1 << 2;
+const MOD_BIT_SUPER: u8 = 1 << 3;
+const MOD_BIT_FN: u8 = 1 << 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModifierShortcutSpec {
+    /// Exact macOS virtual keycode when a single left/right modifier is targeted
+    /// (LeftOption=58, RightOption=61, LeftControl=59, RightControl=62,
+    /// LeftCommand=55, RightCommand=54, LeftShift=56, RightShift=60, Fn=63).
+    exact_keycode: Option<u16>,
+    /// Bitmask of required MOD_BIT_* flags.
+    required_mods: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ParsedSttShortcut {
+    Standard(Shortcut),
+    ModifierOnly(ModifierShortcutSpec),
+}
+
+fn parse_stt_shortcut(spec: &str) -> Option<ParsedSttShortcut> {
     let mut mods = Modifiers::empty();
+    let mut mod_bits: u8 = 0;
+    let mut exact_kc: Option<u16> = None;
+    let mut mod_tokens: usize = 0;
     let mut key_code: Option<Code> = None;
 
     for raw_part in spec.split('+') {
@@ -1435,20 +1472,100 @@ fn parse_stt_shortcut(spec: &str) -> Option<Shortcut> {
             continue;
         }
         match part.to_ascii_lowercase().as_str() {
-            "alt" | "option" | "opt" => mods |= Modifiers::ALT,
-            "ctrl" | "control" => mods |= Modifiers::CONTROL,
-            "shift" => mods |= Modifiers::SHIFT,
-            "super" | "cmd" | "command" | "meta" | "win" => mods |= Modifiers::SUPER,
+            "alt" | "option" | "opt" => {
+                mods |= Modifiers::ALT;
+                mod_bits |= MOD_BIT_ALT;
+                mod_tokens += 1;
+            }
+            "leftalt" | "altleft" | "leftoption" | "optionleft" => {
+                mods |= Modifiers::ALT;
+                mod_bits |= MOD_BIT_ALT;
+                exact_kc = Some(58);
+                mod_tokens += 1;
+            }
+            "rightalt" | "altright" | "rightoption" | "optionright" => {
+                mods |= Modifiers::ALT;
+                mod_bits |= MOD_BIT_ALT;
+                exact_kc = Some(61);
+                mod_tokens += 1;
+            }
+            "ctrl" | "control" => {
+                mods |= Modifiers::CONTROL;
+                mod_bits |= MOD_BIT_CTRL;
+                mod_tokens += 1;
+            }
+            "leftctrl" | "ctrlleft" | "leftcontrol" | "controlleft" => {
+                mods |= Modifiers::CONTROL;
+                mod_bits |= MOD_BIT_CTRL;
+                exact_kc = Some(59);
+                mod_tokens += 1;
+            }
+            "rightctrl" | "ctrlright" | "rightcontrol" | "controlright" => {
+                mods |= Modifiers::CONTROL;
+                mod_bits |= MOD_BIT_CTRL;
+                exact_kc = Some(62);
+                mod_tokens += 1;
+            }
+            "shift" => {
+                mods |= Modifiers::SHIFT;
+                mod_bits |= MOD_BIT_SHIFT;
+                mod_tokens += 1;
+            }
+            "leftshift" | "shiftleft" => {
+                mods |= Modifiers::SHIFT;
+                mod_bits |= MOD_BIT_SHIFT;
+                exact_kc = Some(56);
+                mod_tokens += 1;
+            }
+            "rightshift" | "shiftright" => {
+                mods |= Modifiers::SHIFT;
+                mod_bits |= MOD_BIT_SHIFT;
+                exact_kc = Some(60);
+                mod_tokens += 1;
+            }
+            "super" | "cmd" | "command" | "meta" | "win" => {
+                mods |= Modifiers::SUPER;
+                mod_bits |= MOD_BIT_SUPER;
+                mod_tokens += 1;
+            }
+            "leftsuper" | "leftcmd" | "leftcommand" | "metaleft" | "superleft" => {
+                mods |= Modifiers::SUPER;
+                mod_bits |= MOD_BIT_SUPER;
+                exact_kc = Some(55);
+                mod_tokens += 1;
+            }
+            "rightsuper" | "rightcmd" | "rightcommand" | "metaright" | "superright" => {
+                mods |= Modifiers::SUPER;
+                mod_bits |= MOD_BIT_SUPER;
+                exact_kc = Some(54);
+                mod_tokens += 1;
+            }
+            "fn" | "globe" | "function" => {
+                mod_bits |= MOD_BIT_FN;
+                exact_kc = Some(63);
+                mod_tokens += 1;
+            }
             "space" => key_code = Some(Code::Space),
             "enter" | "return" => key_code = Some(Code::Enter),
             "tab" => key_code = Some(Code::Tab),
+            "backspace" => key_code = Some(Code::Backspace),
+            "delete" => key_code = Some(Code::Delete),
+            "escape" | "esc" => key_code = Some(Code::Escape),
             "backquote" | "`" => key_code = Some(Code::Backquote),
+            "minus" | "-" => key_code = Some(Code::Minus),
+            "equal" | "=" => key_code = Some(Code::Equal),
             "slash" | "/" => key_code = Some(Code::Slash),
+            "backslash" | "\\" => key_code = Some(Code::Backslash),
+            "quote" | "'" => key_code = Some(Code::Quote),
             "period" | "." => key_code = Some(Code::Period),
             "comma" | "," => key_code = Some(Code::Comma),
             "semicolon" | ";" => key_code = Some(Code::Semicolon),
             "bracketleft" | "[" => key_code = Some(Code::BracketLeft),
             "bracketright" | "]" => key_code = Some(Code::BracketRight),
+            "arrowup" | "up" => key_code = Some(Code::ArrowUp),
+            "arrowdown" | "down" => key_code = Some(Code::ArrowDown),
+            "arrowleft" | "left" => key_code = Some(Code::ArrowLeft),
+            "arrowright" | "right" => key_code = Some(Code::ArrowRight),
             "f1" => key_code = Some(Code::F1),
             "f2" => key_code = Some(Code::F2),
             "f3" => key_code = Some(Code::F3),
@@ -1461,6 +1578,14 @@ fn parse_stt_shortcut(spec: &str) -> Option<Shortcut> {
             "f10" => key_code = Some(Code::F10),
             "f11" => key_code = Some(Code::F11),
             "f12" => key_code = Some(Code::F12),
+            "f13" => key_code = Some(Code::F13),
+            "f14" => key_code = Some(Code::F14),
+            "f15" => key_code = Some(Code::F15),
+            "f16" => key_code = Some(Code::F16),
+            "f17" => key_code = Some(Code::F17),
+            "f18" => key_code = Some(Code::F18),
+            "f19" => key_code = Some(Code::F19),
+            "f20" => key_code = Some(Code::F20),
             s => {
                 let up = s.trim_start_matches("key").trim_start_matches("digit").to_ascii_uppercase();
                 key_code = match up.as_str() {
@@ -1500,15 +1625,155 @@ fn parse_stt_shortcut(spec: &str) -> Option<Shortcut> {
                     "7" => Some(Code::Digit7),
                     "8" => Some(Code::Digit8),
                     "9" => Some(Code::Digit9),
-                    _ => None,
+                    _ => return None,
                 };
             }
         }
     }
 
-    let code = key_code?;
-    let mods_opt = if mods.is_empty() { None } else { Some(mods) };
-    Some(Shortcut::new(mods_opt, code))
+    if let Some(code) = key_code {
+        let mods_opt = if mods.is_empty() { None } else { Some(mods) };
+        return Some(ParsedSttShortcut::Standard(Shortcut::new(mods_opt, code)));
+    }
+
+    if mod_bits != 0 {
+        // Only preserve exact_keycode when a single side-specific modifier token was provided.
+        let exact = if mod_tokens == 1 { exact_kc } else { None };
+        return Some(ParsedSttShortcut::ModifierOnly(ModifierShortcutSpec {
+            exact_keycode: exact,
+            required_mods: mod_bits,
+        }));
+    }
+
+    None
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
+}
+
+#[cfg(target_os = "macos")]
+fn mac_current_mod_bits(include_fn: bool) -> u8 {
+    // kCGEventSourceStateCombinedSessionState = 0
+    let flags = unsafe { CGEventSourceFlagsState(0) };
+    let mut bits = 0u8;
+    if (flags & 0x0002_0000) != 0 {
+        bits |= MOD_BIT_SHIFT;
+    }
+    if (flags & 0x0004_0000) != 0 {
+        bits |= MOD_BIT_CTRL;
+    }
+    if (flags & 0x0008_0000) != 0 {
+        bits |= MOD_BIT_ALT;
+    }
+    if (flags & 0x0010_0000) != 0 {
+        bits |= MOD_BIT_SUPER;
+    }
+    if include_fn && ((flags & 0x0080_0000) != 0 || unsafe { CGEventSourceKeyState(0, 63) }) {
+        bits |= MOD_BIT_FN;
+    }
+    bits
+}
+
+#[cfg(target_os = "macos")]
+fn mac_any_non_modifier_key_down() -> bool {
+    for kc in 0u16..128 {
+        // Skip macOS modifier keycodes (54..=63: RCmd, LCmd, LShift, CapsLock, LOpt, LCtrl, RShift, ROpt, RCtrl, Fn)
+        if (54..=63).contains(&kc) {
+            continue;
+        }
+        if unsafe { CGEventSourceKeyState(0, kc) } {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn mac_spec_matched(spec: ModifierShortcutSpec) -> bool {
+    let include_fn = (spec.required_mods & MOD_BIT_FN) != 0;
+    let cur_mods = mac_current_mod_bits(include_fn);
+    if cur_mods != spec.required_mods {
+        return false;
+    }
+    if let Some(kc) = spec.exact_keycode {
+        return unsafe { CGEventSourceKeyState(0, kc) };
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_modifier_shortcut_monitor(spec: ModifierShortcutSpec, port: u16, token: String) -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let is_chord = spec.required_mods.count_ones() >= 2;
+    let include_fn = (spec.required_mods & MOD_BIT_FN) != 0;
+
+    std::thread::spawn(move || {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Phase {
+            Idle,
+            Pending(Instant),
+            Active,
+            Suppressed,
+        }
+
+        let mut phase = Phase::Idle;
+        while !stop_flag.load(Ordering::Relaxed) {
+            let matched = mac_spec_matched(spec);
+            let cur_mods = mac_current_mod_bits(include_fn);
+            let other_key = mac_any_non_modifier_key_down();
+
+            match phase {
+                Phase::Idle => {
+                    if matched && !other_key {
+                        if is_chord {
+                            phase = Phase::Active;
+                            post_gateway_http(port, token.clone(), "/api/stt/shortcut", r#"{"phase":"pressed"}"#.to_string());
+                        } else {
+                            phase = Phase::Pending(Instant::now());
+                        }
+                    } else if other_key && cur_mods != 0 {
+                        phase = Phase::Suppressed;
+                    }
+                }
+                Phase::Pending(started) => {
+                    if other_key || (cur_mods & !spec.required_mods) != 0 {
+                        // User combined the modifier with another key (e.g. Ctrl+C / Opt+E) -> do not trigger dictation.
+                        phase = Phase::Suppressed;
+                    } else if !matched {
+                        // Clean solo tap released quickly -> toggle dictation cleanly.
+                        post_gateway_http(port, token.clone(), "/api/stt/shortcut", r#"{"phase":"pressed"}"#.to_string());
+                        std::thread::sleep(Duration::from_millis(35));
+                        post_gateway_http(port, token.clone(), "/api/stt/shortcut", r#"{"phase":"released"}"#.to_string());
+                        phase = Phase::Idle;
+                    } else if started.elapsed() >= Duration::from_millis(140) {
+                        // Intentional hold -> enter active dictation (supports Push-to-Talk & Smart mode).
+                        phase = Phase::Active;
+                        post_gateway_http(port, token.clone(), "/api/stt/shortcut", r#"{"phase":"pressed"}"#.to_string());
+                    }
+                }
+                Phase::Active => {
+                    if !matched {
+                        post_gateway_http(port, token.clone(), "/api/stt/shortcut", r#"{"phase":"released"}"#.to_string());
+                        phase = Phase::Idle;
+                    }
+                }
+                Phase::Suppressed => {
+                    if cur_mods == 0 && !other_key {
+                        phase = Phase::Idle;
+                    }
+                }
+            }
+
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+
+    stop
 }
 
 fn load_saved_stt_shortcut_config(home_dir: &Path) -> (bool, String) {
@@ -1528,8 +1793,17 @@ fn load_saved_stt_shortcut_config(home_dir: &Path) -> (bool, String) {
     (true, "Alt+Space".to_string())
 }
 
+fn stop_stt_modifier_monitor(guard: &ProcessGuard) {
+    if let Ok(mut stop_slot) = guard.stt_modifier_stop.lock() {
+        if let Some(flag) = stop_slot.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 fn apply_stt_shortcut(app: &tauri::AppHandle, shortcut_str: &str, enabled: bool) -> Result<(), String> {
     let guard = app.state::<ProcessGuard>();
+    stop_stt_modifier_monitor(&guard);
     if let Ok(mut slot) = guard.stt_shortcut.lock() {
         if let Some(prev) = slot.take() {
             let _ = app.global_shortcut().unregister(prev);
@@ -1538,30 +1812,49 @@ fn apply_stt_shortcut(app: &tauri::AppHandle, shortcut_str: &str, enabled: bool)
     if !enabled || shortcut_str.trim().is_empty() {
         return Ok(());
     }
-    let shortcut = parse_stt_shortcut(shortcut_str)
+    let parsed = parse_stt_shortcut(shortcut_str)
         .ok_or_else(|| format!("Atalho inválido: {shortcut_str}"))?;
     let port = guard.active_port.lock().map(|p| *p).unwrap_or(PANEL_PORT_START);
     let token = guard.gateway_token.lock().map(|t| t.clone()).unwrap_or_default();
 
-    app.global_shortcut()
-        .on_shortcut(shortcut, move |_app, _sc, ev| {
-            let phase = match ev.state() {
-                ShortcutState::Pressed => "pressed",
-                ShortcutState::Released => "released",
-            };
-            post_gateway_http(
-                port,
-                token.clone(),
-                "/api/stt/shortcut",
-                format!(r#"{{"phase":"{phase}"}}"#),
-            );
-        })
-        .map_err(|e| format!("Não foi possível registrar atalho '{shortcut_str}': {e}"))?;
+    match parsed {
+        ParsedSttShortcut::Standard(shortcut) => {
+            app.global_shortcut()
+                .on_shortcut(shortcut, move |_app, _sc, ev| {
+                    let phase = match ev.state() {
+                        ShortcutState::Pressed => "pressed",
+                        ShortcutState::Released => "released",
+                    };
+                    post_gateway_http(
+                        port,
+                        token.clone(),
+                        "/api/stt/shortcut",
+                        format!(r#"{{"phase":"{phase}"}}"#),
+                    );
+                })
+                .map_err(|e| format!("Não foi possível registrar atalho '{shortcut_str}': {e}"))?;
 
-    if let Ok(mut slot) = guard.stt_shortcut.lock() {
-        *slot = Some(shortcut);
+            if let Ok(mut slot) = guard.stt_shortcut.lock() {
+                *slot = Some(shortcut);
+            }
+            Ok(())
+        }
+        ParsedSttShortcut::ModifierOnly(spec) => {
+            #[cfg(target_os = "macos")]
+            {
+                let stop_flag = spawn_modifier_shortcut_monitor(spec, port, token);
+                if let Ok(mut stop_slot) = guard.stt_modifier_stop.lock() {
+                    *stop_slot = Some(stop_flag);
+                }
+                Ok(())
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = spec;
+                Err("Atalhos somente com tecla modificadora estão disponíveis no macOS. Combine com outra tecla (ex.: Alt+Space ou F5).".to_string())
+            }
+        }
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -1586,6 +1879,7 @@ fn main() {
             window_theme: Mutex::new("dark".to_string()),
             notch_geometry: Mutex::new(None),
             stt_shortcut: Mutex::new(None),
+            stt_modifier_stop: Mutex::new(None),
             #[cfg(target_os = "windows")]
             job_handle: Mutex::new(create_kill_on_close_job()),
         })
@@ -1720,8 +2014,8 @@ fn main() {
                 }
             });
 
-            // Menu Bar / Windows System Tray (Left-click toggles Mini-TV PiP immediately!)
-            let pip_item = MenuItem::with_id(app, "pip", "Abrir / Fechar Mini-TV PiP", true, None::<&str>)?;
+            // Menu Bar / Windows System Tray (Left-click toggles Tela do Jarvis immediately!)
+            let pip_item = MenuItem::with_id(app, "pip", "Abrir / Fechar Tela do Jarvis", true, None::<&str>)?;
             let stt_item = MenuItem::with_id(app, "stt_toggle", "Ditado por Voz (Iniciar / Parar)", true, None::<&str>)?;
             let open_item = MenuItem::with_id(app, "open", "Abrir Painel do Jarvis", true, None::<&str>)?;
             let panic_item = MenuItem::with_id(app, "panic", "Parar Tudo Agora", true, None::<&str>)?;
@@ -1730,7 +2024,7 @@ fn main() {
 
             let mut tray_builder = TrayIconBuilder::with_id("jarvis-tray")
                 .menu(&menu)
-                .tooltip("Jarvis — Clique para abrir Mini-TV PiP")
+                .tooltip("Jarvis — Clique para abrir a Tela do Jarvis")
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "pip" => toggle_pip_window_sync(app),
                     "stt_toggle" => {
@@ -1818,4 +2112,53 @@ fn main() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_standard_and_modifier_only_shortcuts() {
+        assert_eq!(
+            parse_stt_shortcut("Alt+Space"),
+            Some(ParsedSttShortcut::Standard(Shortcut::new(Some(Modifiers::ALT), Code::Space)))
+        );
+        assert_eq!(
+            parse_stt_shortcut("Ctrl+Shift+Space"),
+            Some(ParsedSttShortcut::Standard(Shortcut::new(
+                Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                Code::Space
+            )))
+        );
+        assert_eq!(
+            parse_stt_shortcut("RightOption"),
+            Some(ParsedSttShortcut::ModifierOnly(ModifierShortcutSpec {
+                exact_keycode: Some(61),
+                required_mods: MOD_BIT_ALT,
+            }))
+        );
+        assert_eq!(
+            parse_stt_shortcut("LeftControl"),
+            Some(ParsedSttShortcut::ModifierOnly(ModifierShortcutSpec {
+                exact_keycode: Some(59),
+                required_mods: MOD_BIT_CTRL,
+            }))
+        );
+        assert_eq!(
+            parse_stt_shortcut("Ctrl+Alt"),
+            Some(ParsedSttShortcut::ModifierOnly(ModifierShortcutSpec {
+                exact_keycode: None,
+                required_mods: MOD_BIT_CTRL | MOD_BIT_ALT,
+            }))
+        );
+        assert_eq!(
+            parse_stt_shortcut("Fn"),
+            Some(ParsedSttShortcut::ModifierOnly(ModifierShortcutSpec {
+                exact_keycode: Some(63),
+                required_mods: MOD_BIT_FN,
+            }))
+        );
+        assert_eq!(parse_stt_shortcut("InvalidKeyName99"), None);
+    }
 }

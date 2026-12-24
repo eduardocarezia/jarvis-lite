@@ -49,7 +49,7 @@
             <span id="btn-theme-glyph" aria-hidden="true">☾</span>
           </button>
           <button id="btn-mode" class="tb-btn" type="button" title="Alternar para o modo Compacto (⌘M)">Compacto</button>
-          <button id="btn-open-pip-top" class="tb-btn setup-only" type="button" title="Abrir Mini-TV ao vivo (⌘T)">Mini-TV</button>
+          <button id="btn-open-pip-top" class="tb-btn setup-only" type="button" title="Abrir Tela do Jarvis ao vivo (⌘T)">Tela do Jarvis</button>
           <button id="btn-panic-top" class="btn-stop btn-sm setup-only" type="button" title="Parar todas as automações agora">Parar</button>
         </div>
 
@@ -291,7 +291,7 @@
                 <div class="row-between">
                   <span id="chrome-install-status" class="state-tag state-amber">Executando...</span>
                   <div class="inline-actions">
-                    <button id="btn-install-open-pip" class="btn-ghost btn-sm" type="button">Ver na Mini-TV</button>
+                    <button id="btn-install-open-pip" class="btn-ghost btn-sm" type="button">Ver na Tela do Jarvis</button>
                     <button id="btn-install-cancel" class="btn-danger btn-sm" type="button">Parar</button>
                     <button id="btn-install-close-live" class="btn-ghost btn-sm hidden" type="button">Fechar</button>
                   </div>
@@ -505,11 +505,15 @@
               <div class="hairline"></div>
 
               <div class="stt-grid">
-                <div>
+                <div class="stt-field">
                   <label class="field-label" for="select-stt-shortcut">Tecla de atalho global</label>
-                  <div class="inline-form">
+                  <div class="stt-shortcut-row">
                     <select id="select-stt-shortcut" class="select">
                       <option value="Alt+Space">Option / Alt + Space (Recomendado)</option>
+                      <option value="RightOption">Option Direito (só ⌥ Dir)</option>
+                      <option value="LeftControl">Control Esquerdo (só ⌃ Esq)</option>
+                      <option value="Ctrl+Alt">Control + Option (⌃ + ⌥)</option>
+                      <option value="Fn">Tecla Fn / Globo (macOS)</option>
                       <option value="Super+Shift+Space">Cmd / Win + Shift + Space</option>
                       <option value="Ctrl+Shift+Space">Ctrl + Shift + Space</option>
                       <option value="Alt+D">Option / Alt + D</option>
@@ -517,11 +521,23 @@
                       <option value="F5">F5</option>
                       <option value="F6">F6</option>
                     </select>
-                    <button id="btn-stt-record-shortcut" class="btn-ghost btn-sm" type="button" title="Clique e aperte a combinação desejada">Gravar</button>
+                    <button id="btn-stt-record-shortcut" class="btn-ghost btn-sm" type="button" title="Clique e aperte qualquer tecla ou modificador (ex.: Control, Option, ⌃+⌥, ⌥+Space)">Gravar</button>
+                  </div>
+                  <div id="stt-shortcut-recorder" class="stt-recorder hidden" role="status" aria-live="polite">
+                    <div class="stt-recorder-top">
+                      <span class="stt-recorder-dot" aria-hidden="true"></span>
+                      <div id="stt-recorder-keys" class="stt-recorder-keys">
+                        <span class="stt-recorder-placeholder">Aperte o atalho desejado...</span>
+                      </div>
+                      <button id="btn-stt-cancel-record" class="btn-link btn-xs" type="button">Cancelar</button>
+                    </div>
+                    <div id="stt-recorder-hint" class="stt-recorder-hint">
+                      Aceita tecla modificadora sozinha (⌃ Control, ⌥ Option), pares (⌃ + ⌥) ou combinações (⌥ + Space). Esc cancela.
+                    </div>
                   </div>
                 </div>
 
-                <div>
+                <div class="stt-field">
                   <label class="field-label" for="select-stt-trigger">Modo de acionamento</label>
                   <select id="select-stt-trigger" class="select">
                     <option value="smart">Inteligente (toque alterna · segurar solta)</option>
@@ -530,7 +546,7 @@
                   </select>
                 </div>
 
-                <div>
+                <div class="stt-field">
                   <label class="field-label" for="select-stt-paste">Como colar o texto</label>
                   <select id="select-stt-paste" class="select">
                     <option value="realtime">Tempo real (cola no cursor enquanto falo)</option>
@@ -539,7 +555,7 @@
                   </select>
                 </div>
 
-                <div>
+                <div class="stt-field">
                   <label class="field-label" for="select-stt-lang">Idioma principal</label>
                   <select id="select-stt-lang" class="select">
                     <option value="pt">Português (Brasil)</option>
@@ -567,8 +583,8 @@
                     <div class="row-title">Microfone</div>
                     <div class="row-sub">Escolha qual entrada de áudio o Jarvis deve ouvir.</div>
                   </div>
-                  <div class="inline-actions">
-                    <select id="select-stt-device" class="select" style="max-width: 210px"></select>
+                  <div class="inline-actions row-control-group">
+                    <select id="select-stt-device" class="select select-device"></select>
                     <button id="btn-stt-refresh-devices" class="btn-ghost btn-sm" type="button">Atualizar</button>
                   </div>
                 </div>
@@ -604,7 +620,7 @@
                       <div class="row-title">Modelo Deepgram</div>
                       <div class="row-sub">Nova-3 é o mesmo modelo usado nos vídeos da Automatiza AI (PT-BR + pontuação inteligente).</div>
                     </div>
-                    <select id="select-stt-cloud-model" class="select" style="max-width: 190px">
+                    <select id="select-stt-cloud-model" class="select select-compact">
                       <option value="nova-3">Nova-3 (Recomendado)</option>
                       <option value="nova-2">Nova-2</option>
                     </select>
@@ -740,20 +756,22 @@
         </section>
 
         <div class="hero-actions">
-          <button id="btn-pip-compact" class="btn-ghost" type="button" title="Abrir Mini-TV ao vivo (⌘T)">
+          <button id="btn-pip-compact" class="btn-ghost" type="button" title="Abrir Tela do Jarvis ao vivo (⌘T)">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="9.5" rx="2" /><rect x="8" y="7.5" width="5" height="3.5" rx="0.8" class="fill" /></svg>
-            Mini-TV
+            Tela do Jarvis
           </button>
           <button id="btn-panic-compact" class="btn-stop" type="button">Parar</button>
         </div>
 
         <div id="compact-approval" class="approval-inline hidden" role="alert">
           <div class="approval-head">
-            <svg class="ring" viewBox="0 0 36 36" aria-hidden="true">
-              <circle class="ring-track" cx="18" cy="18" r="15" />
-              <circle class="ring-prog" id="compact-ring" cx="18" cy="18" r="15" />
-            </svg>
-            <span class="ring-secs mono" id="compact-ring-secs">--</span>
+            <div class="ring-wrap" aria-hidden="true">
+              <svg class="ring" viewBox="0 0 36 36">
+                <circle class="ring-track" cx="18" cy="18" r="15" />
+                <circle class="ring-prog" id="compact-ring" cx="18" cy="18" r="15" />
+              </svg>
+              <span class="ring-secs mono" id="compact-ring-secs">--</span>
+            </div>
             <div class="approval-copy">
               <strong>Confirmação pendente</strong>
               <span id="compact-approval-text"></span>
@@ -809,6 +827,8 @@
           <button class="foot-btn" id="foot-theme" type="button">Tema: <span id="foot-theme-label">Escuro</span></button>
         </footer>
       </div>
+
+      <div id="dropdown-portal" class="j-select-portal" aria-hidden="true"></div>
     </div>
 
     <script type="module" src="/app.js"></script>

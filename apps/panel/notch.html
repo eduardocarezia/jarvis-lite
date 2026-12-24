@@ -85,7 +85,14 @@
       align-items: center;
       color: var(--text);
       position: relative;
-      transition: background 0.18s ease;
+      transition: background 0.18s ease, transform 200ms var(--ease-spring);
+    }
+    .mac-wrap.is-clicked .mac-body {
+      transform: scale(0.97, 0.96);
+    }
+    .mac-wrap.is-clicked .mac-body::after {
+      opacity: 1;
+      transform: scaleX(1.04);
     }
     /* Brilho suave na borda inferior (hover / ativo / aprovação) */
     .mac-body::after {
@@ -546,7 +553,7 @@
   </style>
 </head>
 <body>
-  <div id="wrap" class="mac-wrap" title="Clique para abrir a Mini-TV · Botão direito abre o Painel">
+  <div id="wrap" class="mac-wrap" title="Clique para abrir a Tela do Jarvis · Botão direito abre o Painel">
     <svg class="ear" viewBox="0 0 10 10" aria-hidden="true">
       <path d="M10 0H0C5.52 0 10 4.48 10 10V0Z" fill="#000000" />
     </svg>
@@ -568,7 +575,7 @@
     </svg>
   </div>
 
-  <div id="activity-tray" class="tray" role="status" aria-live="polite" title="Abrir a Mini-TV">
+  <div id="activity-tray" class="tray" role="status" aria-live="polite" title="Abrir a Tela do Jarvis">
     <ol id="tray-list" class="tray-list"></ol>
   </div>
 
@@ -618,7 +625,7 @@
     }
 
     // Exatamente 2 estados: "Ativo" (atuando, inclusive com aprovação pendente) e "Ocioso"
-    const IDLE_TITLE = "Clique para abrir a Mini-TV · Botão direito abre o Painel";
+    const IDLE_TITLE = "Clique para abrir a Tela do Jarvis · Botão direito abre o Painel";
     tagEl.textContent = "Ocioso";
     wrapEl.title = IDLE_TITLE;
 
@@ -628,12 +635,19 @@
       return Promise.resolve(null);
     }
 
+    function flashNotchClick() {
+      wrapEl.classList.add("is-clicked");
+      setTimeout(() => wrapEl.classList.remove("is-clicked"), 180);
+    }
+
     wrapEl.addEventListener("click", () => {
+      flashNotchClick();
       invokeTauri("toggle_pip_window");
     });
 
     wrapEl.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      flashNotchClick();
       invokeTauri("show_main_window");
     });
 
@@ -927,7 +941,7 @@
       invokeTauri("show_pip_window");
     });
 
-    // Visibilidade da Mini-TV: não sobrepõe a gaveta ao PiP aberto
+    // Visibilidade da Tela do Jarvis: não sobrepõe a gaveta ao PiP aberto
     function setPipOpen(open) {
       const next = Boolean(open);
       if (next === pipOpen) return;
@@ -954,7 +968,7 @@
         } else if (pipActive) {
           wrapEl.title = msg.stepLabel || `Jarvis ativo em ${msg.appName || "PC"}`;
         } else {
-          wrapEl.title = msg.paused ? "Jarvis pausado — clique para abrir a Mini-TV" : IDLE_TITLE;
+          wrapEl.title = msg.paused ? "Jarvis pausado — clique para abrir a Tela do Jarvis" : IDLE_TITLE;
         }
 
         const step = String(msg.stepLabel || "").trim();

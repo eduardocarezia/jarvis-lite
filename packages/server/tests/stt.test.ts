@@ -103,3 +103,30 @@ test("SttSupervisorService rejects dictation cleanly when model is not downloade
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("SttSupervisorService supports modifier-only shortcuts and recovers cleanly after failed shortcut press", async () => {
+  const home = makeTempHome();
+  try {
+    const svc = new SttSupervisorService({
+      homeDir: home,
+      modelsDir: path.join(home, "models"),
+      configPath: path.join(home, "stt-config.json"),
+      historyPath: path.join(home, "stt-history.json"),
+      secretsPath: path.join(home, "secrets", "stt-cloud.json"),
+      autoSpawn: false,
+      allowExternalEnvKeys: false,
+    });
+
+    for (const shortcut of ["RightOption", "LeftControl", "Ctrl+Alt", "Fn"]) {
+      const updated = await svc.updateConfig({ shortcut });
+      assert.equal(updated.config.shortcut, shortcut);
+    }
+
+    // Pressing shortcut while no local model exists rejects AND resets shortcutActivePress
+    // so a subsequent press still attempts dictation instead of being stuck.
+    await assert.rejects(() => svc.handleShortcutEvent("pressed"), /Baixe um modelo de voz local/);
+    await assert.rejects(() => svc.handleShortcutEvent("pressed"), /Baixe um modelo de voz local/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

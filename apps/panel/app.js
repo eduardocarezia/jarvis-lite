@@ -17,6 +17,9 @@ let approvalTicker = null;
 const STEP_ORDER = ["pc", "mcp", "chrome", "whatsapp", "stt", "recordings"];
 const STEP_NAMES = { pc: "PC", mcp: "Sua IA", chrome: "Chrome", whatsapp: "WhatsApp", stt: "Ditado", recordings: "Revisão" };
 let recordingShortcut = false;
+let recorderActiveMods = new Set();
+let recorderPeakMods = new Set();
+let recorderCapturedKey = false;
 const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
 function esc(str) {
@@ -38,6 +41,262 @@ function invokeTauri(cmd, args = {}) {
   return Promise.resolve(null);
 }
 
+async function invokeTauriStrict(cmd, args = {}) {
+  const inv = window.__TAURI__?.core?.invoke;
+  if (!inv) return { ok: true, skipped: true };
+  try {
+    const result = await inv(cmd, args);
+    return { ok: true, result };
+  } catch (err) {
+    console.error(`[Jarvis Tauri] invoke(${cmd}) falhou:`, err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Micro-animações táteis ao clicar (Liquid Ripple)
+// ---------------------------------------------------------------------------
+document.addEventListener("pointerdown", (e) => {
+  if (reduceMotion?.matches || e.button !== 0) return;
+  const target = e.target?.closest?.(
+    ".btn-primary, .btn-ghost, .btn-stop, .btn-danger, .tb-btn, .step-review, .choice-opt, .conn-row, .j-select-trigger, .j-select-option",
+  );
+  if (!target || target.disabled) return;
+  const rect = target.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const size = Math.max(rect.width, rect.height) * 0.9;
+  const ripple = document.createElement("span");
+  ripple.className = "click-ripple";
+  ripple.style.width = `${size}px`;
+  ripple.style.height = `${size}px`;
+  ripple.style.left = `${e.clientX - rect.left}px`;
+  ripple.style.top = `${e.clientY - rect.top}px`;
+  target.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 480);
+});
+
+// ---------------------------------------------------------------------------
+// Custom In-App Liquid Glass Dropdowns (substitui <select> nativo do SO)
+// ---------------------------------------------------------------------------
+const customSelectMap = new WeakMap();
+let activeDropdown = null; // { selectEl, wrap, trigger, menu, focusedIdx }
+
+function closeOpenDropdown({ immediate = false } = {}) {
+  if (!activeDropdown) return;
+  const cur = activeDropdown;
+  activeDropdown = null;
+  cur.wrap.classList.remove("is-open");
+  cur.trigger.setAttribute("aria-expanded", "false");
+  const menu = cur.menu;
+  if (immediate || reduceMotion?.matches) {
+    menu.remove();
+    return;
+  }
+  menu.classList.add("is-closing");
+  setTimeout(() => menu.remove(), 150);
+}
+
+function positionDropdownMenu(trigger, menu) {
+  const rect = trigger.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 10;
+  const gap = 6;
+  const minW = Math.max(rect.width, 190);
+  const maxW = Math.min(vw - margin * 2, Math.max(minW, 320));
+  menu.style.width = `${Math.min(maxW, Math.max(rect.width, 210))}px`;
+  menu.style.maxWidth = `${vw - margin * 2}px`;
+
+  const spaceBelow = vh - rect.bottom - margin - gap;
+  const spaceAbove = rect.top - margin - gap;
+  const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+  const availH = Math.max(110, Math.min(270, openUp ? spaceAbove : spaceBelow));
+  menu.style.maxHeight = `${availH}px`;
+  menu.classList.toggle("is-up", openUp);
+
+  const menuRect = menu.getBoundingClientRect();
+  let left = rect.left;
+  if (left + menuRect.width > vw - margin) {
+    left = Math.max(margin, vw - margin - menuRect.width);
+  }
+  left = Math.max(margin, left);
+
+  const top = openUp
+    ? Math.max(margin, rect.top - gap - Math.min(menuRect.height, availH))
+    : Math.min(vh - margin - 60, rect.bottom + gap);
+
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function syncCustomSelect(selectEl) {
+  if (!selectEl) return;
+  const entry = customSelectMap.get(selectEl);
+  if (!entry) return;
+  const { trigger, valueEl } = entry;
+  const selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
+  valueEl.textContent = selectedOpt ? selectedOpt.textContent : "";
+  trigger.disabled = Boolean(selectEl.disabled);
+  trigger.title = selectedOpt ? selectedOpt.textContent : "";
+  if (activeDropdown && activeDropdown.selectEl === selectEl) {
+    closeOpenDropdown({ immediate: true });
+  }
+}
+
+function openCustomDropdown(selectEl) {
+  const entry = customSelectMap.get(selectEl);
+  if (!entry || selectEl.disabled) return;
+  if (activeDropdown && activeDropdown.selectEl === selectEl) {
+    closeOpenDropdown();
+    return;
+  }
+  closeOpenDropdown({ immediate: true });
+
+  const portal = document.getElementById("dropdown-portal") || document.body;
+  const menu = document.createElement("div");
+  menu.className = "j-select-menu";
+  menu.setAttribute("role", "listbox");
+
+  const options = Array.from(selectEl.options);
+  let selectedIdx = Math.max(0, selectEl.selectedIndex);
+
+  options.forEach((opt, idx) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = `j-select-option${opt.selected ? " is-selected" : ""}`;
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", opt.selected ? "true" : "false");
+    item.dataset.value = opt.value;
+    item.dataset.index = String(idx);
+    item.innerHTML = `<span class="j-select-opt-label">${esc(opt.textContent)}</span><span class="j-select-opt-check" aria-hidden="true">✓</span>`;
+    item.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (selectEl.value !== opt.value) {
+        selectEl.value = opt.value;
+        syncCustomSelect(selectEl);
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      closeOpenDropdown();
+      entry.trigger.focus();
+    });
+    menu.appendChild(item);
+  });
+
+  portal.appendChild(menu);
+  entry.wrap.classList.add("is-open");
+  entry.trigger.setAttribute("aria-expanded", "true");
+  positionDropdownMenu(entry.trigger, menu);
+
+  const selectedEl = menu.querySelector(".j-select-option.is-selected");
+  if (selectedEl) selectedEl.scrollIntoView({ block: "nearest" });
+
+  activeDropdown = {
+    selectEl,
+    wrap: entry.wrap,
+    trigger: entry.trigger,
+    menu,
+    focusedIdx: selectedIdx,
+  };
+}
+
+function enhanceCustomSelect(selectEl) {
+  if (!selectEl || customSelectMap.has(selectEl)) return;
+  const wrap = document.createElement("div");
+  wrap.className = "j-select";
+  if (selectEl.classList.contains("select-compact")) wrap.classList.add("j-select-compact");
+  if (selectEl.classList.contains("select-device")) wrap.classList.add("j-select-device");
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "j-select-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  if (selectEl.getAttribute("aria-label")) {
+    trigger.setAttribute("aria-label", selectEl.getAttribute("aria-label"));
+  }
+  trigger.innerHTML = `
+    <span class="j-select-value"></span>
+    <svg class="j-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="6 9 12 15 18 9"></polyline>
+    </svg>`;
+
+  const valueEl = trigger.querySelector(".j-select-value");
+
+  selectEl.parentNode.insertBefore(wrap, selectEl);
+  wrap.appendChild(selectEl);
+  wrap.appendChild(trigger);
+  selectEl.classList.add("j-select-native");
+  selectEl.tabIndex = -1;
+  selectEl.setAttribute("aria-hidden", "true");
+
+  customSelectMap.set(selectEl, { wrap, trigger, valueEl });
+  syncCustomSelect(selectEl);
+
+  trigger.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    openCustomDropdown(selectEl);
+  });
+
+  trigger.addEventListener("keydown", (ev) => {
+    if (recordingShortcut) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      if (!activeDropdown || activeDropdown.selectEl !== selectEl) {
+        openCustomDropdown(selectEl);
+      }
+    }
+  });
+
+  selectEl.addEventListener("change", () => syncCustomSelect(selectEl));
+}
+
+function enhanceAllCustomSelects() {
+  document.querySelectorAll("select.select").forEach((sel) => enhanceCustomSelect(sel));
+}
+
+document.addEventListener("pointerdown", (ev) => {
+  if (!activeDropdown) return;
+  if (activeDropdown.menu.contains(ev.target) || activeDropdown.wrap.contains(ev.target)) return;
+  closeOpenDropdown();
+});
+
+window.addEventListener("resize", () => closeOpenDropdown({ immediate: true }));
+window.addEventListener("blur", () => closeOpenDropdown({ immediate: true }));
+document.getElementById("setup-content")?.addEventListener(
+  "scroll",
+  () => {
+    if (activeDropdown) closeOpenDropdown({ immediate: true });
+  },
+  { passive: true },
+);
+
+document.addEventListener("keydown", (ev) => {
+  if (!activeDropdown || recordingShortcut) return;
+  const items = Array.from(activeDropdown.menu.querySelectorAll(".j-select-option"));
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    const trig = activeDropdown.trigger;
+    closeOpenDropdown();
+    trig.focus();
+    return;
+  }
+  if (!items.length) return;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Home" || ev.key === "End") {
+    ev.preventDefault();
+    let next = activeDropdown.focusedIdx;
+    if (ev.key === "ArrowDown") next = (next + 1) % items.length;
+    else if (ev.key === "ArrowUp") next = (next - 1 + items.length) % items.length;
+    else if (ev.key === "Home") next = 0;
+    else if (ev.key === "End") next = items.length - 1;
+    activeDropdown.focusedIdx = next;
+    items.forEach((el, i) => el.classList.toggle("is-focused", i === next));
+    items[next].scrollIntoView({ block: "nearest" });
+  } else if (ev.key === "Enter" || ev.key === " ") {
+    ev.preventDefault();
+    items[activeDropdown.focusedIdx]?.click();
+  }
+});
+
 async function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (opts.body && !headers["Content-Type"]) {
@@ -50,7 +309,7 @@ async function api(path, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Tema Claro / Escuro / Auto (sincronizado entre Painel, Mini-TV e Notch)
+// Tema Claro / Escuro / Auto (sincronizado entre Painel, Tela do Jarvis e Notch)
 // ---------------------------------------------------------------------------
 const THEME_KEY = "jarvis.theme";
 const THEME_CYCLE = ["dark", "light", "system"];
@@ -117,6 +376,13 @@ function setThemePref(pref) {
 function cycleTheme() {
   const cur = readThemePref();
   const next = THEME_CYCLE[(THEME_CYCLE.indexOf(cur) + 1) % THEME_CYCLE.length];
+  const btn = document.getElementById("btn-theme");
+  if (btn && !reduceMotion?.matches) {
+    btn.classList.remove("is-spinning");
+    void btn.offsetWidth;
+    btn.classList.add("is-spinning");
+    setTimeout(() => btn.classList.remove("is-spinning"), 340);
+  }
   setThemePref(next);
 }
 
@@ -247,8 +513,12 @@ function setActiveStep(step, { silent = false } = {}) {
       step === "recordings"
         ? "Revisão de ações"
         : step === "stt"
-          ? "Ditado por voz local (offline)"
+          ? "Ditado por voz em tempo real"
           : `Passo ${nextIdx + 1} de 4 · ${STEP_NAMES[step]}`;
+  }
+  closeOpenDropdown({ immediate: true });
+  if (recordingShortcut && step !== "stt") {
+    void stopShortcutRecording({ restore: true });
   }
   const content = document.getElementById("setup-content");
   if (content && !silent) content.scrollTop = 0;
@@ -595,7 +865,7 @@ function renderPcSection() {
       <div class="list-row">
         <div class="row-meta">
           <div class="row-title">Gravação de Tela</div>
-          <div class="row-sub">Permite enxergar a janela certa e mostrar tudo na Mini-TV.</div>
+          <div class="row-sub">Permite enxergar a janela certa e mostrar tudo na Tela do Jarvis.</div>
         </div>
         <div class="inline-actions">
           <span class="row-status ${srOk ? "ok" : "warn"}">${srOk ? "Liberado" : "Pendente"}</span>
@@ -784,6 +1054,7 @@ function renderChromeSection() {
       selectEl.disabled = true;
       selectEl.innerHTML = `<option value="">Nenhum assistente pronto</option>`;
     }
+    syncCustomSelect(selectEl);
 
     btnAuto.disabled = readyBridges.length === 0 || isRunning;
 
@@ -1053,11 +1324,25 @@ function formatShortcutLabel(spec) {
     .split("+")
     .map((p) => {
       const l = p.trim().toLowerCase();
-      if (l === "alt" || l === "option") return isMac ? "⌥" : "Alt";
-      if (l === "super" || l === "cmd" || l === "command") return isMac ? "⌘" : "Win";
+      if (l === "rightoption" || l === "rightalt" || l === "altright") return isMac ? "⌥ Option Dir" : "Alt Dir";
+      if (l === "leftoption" || l === "leftalt" || l === "altleft") return isMac ? "⌥ Option Esq" : "Alt Esq";
+      if (l === "leftcontrol" || l === "leftctrl" || l === "controlleft") return isMac ? "⌃ Control Esq" : "Ctrl Esq";
+      if (l === "rightcontrol" || l === "rightctrl" || l === "controlright") return isMac ? "⌃ Control Dir" : "Ctrl Dir";
+      if (l === "leftcommand" || l === "leftcmd" || l === "leftsuper" || l === "metaleft") return isMac ? "⌘ Cmd Esq" : "Win Esq";
+      if (l === "rightcommand" || l === "rightcmd" || l === "rightsuper" || l === "metaright") return isMac ? "⌘ Cmd Dir" : "Win Dir";
+      if (l === "leftshift" || l === "shiftleft") return isMac ? "⇧ Shift Esq" : "Shift Esq";
+      if (l === "rightshift" || l === "shiftright") return isMac ? "⇧ Shift Dir" : "Shift Dir";
+      if (l === "fn" || l === "globe" || l === "function") return isMac ? "🌐 Fn" : "Fn";
+      if (l === "alt" || l === "option" || l === "opt") return isMac ? "⌥" : "Alt";
+      if (l === "super" || l === "cmd" || l === "command" || l === "meta" || l === "win") return isMac ? "⌘" : "Win";
       if (l === "ctrl" || l === "control") return isMac ? "⌃" : "Ctrl";
       if (l === "shift") return isMac ? "⇧" : "Shift";
       if (l === "space") return "Space";
+      if (l === "backquote") return "`";
+      if (l === "minus") return "-";
+      if (l === "equal") return "=";
+      if (l === "bracketleft") return "[";
+      if (l === "bracketright") return "]";
       return p.trim().toUpperCase();
     })
     .join(" + ");
@@ -1184,7 +1469,10 @@ function renderSttSection() {
   document.getElementById("stt-local-section")?.classList.toggle("hidden", isCloud);
 
   const cloudModelSel = document.getElementById("select-stt-cloud-model");
-  if (cloudModelSel && cfg.cloudModel) cloudModelSel.value = cfg.cloudModel;
+  if (cloudModelSel && cfg.cloudModel) {
+    cloudModelSel.value = cfg.cloudModel;
+    syncCustomSelect(cloudModelSel);
+  }
 
   const keyBadge = document.getElementById("stt-cloud-key-badge");
   const keySub = document.getElementById("stt-cloud-key-sub");
@@ -1239,16 +1527,26 @@ function renderSttSection() {
       scSel.appendChild(opt);
     }
     scSel.value = cfg.shortcut;
+    syncCustomSelect(scSel);
   }
 
   const trigSel = document.getElementById("select-stt-trigger");
-  if (trigSel && cfg.triggerMode) trigSel.value = cfg.triggerMode;
+  if (trigSel && cfg.triggerMode) {
+    trigSel.value = cfg.triggerMode;
+    syncCustomSelect(trigSel);
+  }
 
   const pasteSel = document.getElementById("select-stt-paste");
-  if (pasteSel && cfg.pasteMode) pasteSel.value = cfg.pasteMode;
+  if (pasteSel && cfg.pasteMode) {
+    pasteSel.value = cfg.pasteMode;
+    syncCustomSelect(pasteSel);
+  }
 
   const langSel = document.getElementById("select-stt-lang");
-  if (langSel && cfg.language) langSel.value = cfg.language;
+  if (langSel && cfg.language) {
+    langSel.value = cfg.language;
+    syncCustomSelect(langSel);
+  }
 
   const devSel = document.getElementById("select-stt-device");
   if (devSel) {
@@ -1262,6 +1560,7 @@ function renderSttSection() {
     }
     devSel.innerHTML = opts.join("");
     devSel.value = current;
+    syncCustomSelect(devSel);
   }
 
   const vocabTa = document.getElementById("ta-stt-vocab");
@@ -1496,41 +1795,253 @@ window.addEventListener("focus", () => {
   document.getElementById("app")?.classList.remove("no-anim");
 });
 
-document.addEventListener("keydown", (e) => {
-  if (recordingShortcut) {
+// ---------------------------------------------------------------------------
+// Gravador interativo de atalho global de ditado (suporta modificadores puros)
+// ---------------------------------------------------------------------------
+const MODIFIER_CODE_TO_SINGLE = {
+  ControlLeft: "LeftControl",
+  ControlRight: "RightControl",
+  AltLeft: "LeftOption",
+  AltRight: "RightOption",
+  MetaLeft: "LeftCommand",
+  MetaRight: "RightCommand",
+  ShiftLeft: "LeftShift",
+  ShiftRight: "RightShift",
+};
+
+const MODIFIER_CODE_TO_GROUP = {
+  ControlLeft: "Ctrl",
+  ControlRight: "Ctrl",
+  AltLeft: "Alt",
+  AltRight: "Alt",
+  MetaLeft: "Super",
+  MetaRight: "Super",
+  ShiftLeft: "Shift",
+  ShiftRight: "Shift",
+};
+
+const MODIFIER_KEYS_SET = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "OS"]);
+const BARE_ALLOWED_CODES = new Set([
+  "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+  "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
+]);
+
+function normalizeRegularKeyCode(e) {
+  const code = e.code || "";
+  if (code === "Space" || e.key === " ") return "Space";
+  if (code.startsWith("Key") && code.length === 4) return code.slice(3);
+  if (code.startsWith("Digit") && code.length === 6) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|20)$/.test(code)) return code;
+  const passthrough = new Set([
+    "Enter", "Tab", "Backspace", "Delete", "Backquote", "Minus", "Equal",
+    "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote",
+    "Comma", "Period", "Slash", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  ]);
+  if (passthrough.has(code)) return code;
+  if (e.key && e.key.length === 1 && /^[a-z0-9]$/i.test(e.key)) return e.key.toUpperCase();
+  return null;
+}
+
+function buildModifierOnlyCombo(modCodesSet) {
+  const codes = Array.from(modCodesSet).filter((c) => c in MODIFIER_CODE_TO_SINGLE);
+  if (codes.length === 0) return null;
+  if (codes.length === 1) return MODIFIER_CODE_TO_SINGLE[codes[0]];
+  const groups = new Set(codes.map((c) => MODIFIER_CODE_TO_GROUP[c]));
+  const ordered = ["Super", "Ctrl", "Alt", "Shift"].filter((g) => groups.has(g));
+  return ordered.length >= 2 ? ordered.join("+") : MODIFIER_CODE_TO_SINGLE[codes[0]];
+}
+
+function renderRecorderKeys(tokens, hintText, isWarn = false) {
+  const keysEl = document.getElementById("stt-recorder-keys");
+  const hintEl = document.getElementById("stt-recorder-hint");
+  if (keysEl) {
+    if (!tokens || tokens.length === 0) {
+      keysEl.innerHTML = `<span class="stt-recorder-placeholder">Aperte o atalho desejado...</span>`;
+    } else {
+      keysEl.innerHTML = tokens
+        .map((t) => `<kbd class="keycap">${esc(t)}</kbd>`)
+        .join(`<span class="keycap-plus">+</span>`);
+    }
+  }
+  if (hintEl && typeof hintText === "string") {
+    hintEl.textContent = hintText;
+    hintEl.classList.toggle("is-warn", isWarn);
+  }
+}
+
+async function startShortcutRecording() {
+  if (recordingShortcut) return;
+  closeOpenDropdown({ immediate: true });
+  recordingShortcut = true;
+  recorderActiveMods = new Set();
+  recorderPeakMods = new Set();
+  recorderCapturedKey = false;
+
+  const btn = document.getElementById("btn-stt-record-shortcut");
+  const box = document.getElementById("stt-shortcut-recorder");
+  if (btn) {
+    btn.blur();
+    btn.textContent = "Ouvindo...";
+    btn.classList.add("stt-recording-shortcut");
+  }
+  if (box) box.classList.remove("hidden");
+  renderRecorderKeys(
+    [],
+    "Aceita tecla modificadora sozinha (⌃ Control, ⌥ Option), pares (⌃ + ⌥) ou combinações (⌥ + Space). Esc cancela.",
+  );
+
+  // Pausa temporariamente o atalho global no SO para não interceptar nem disparar ditado durante a gravação
+  await invokeTauri("set_stt_shortcut", { shortcut: "", enabled: false });
+}
+
+async function stopShortcutRecording({ restore = false } = {}) {
+  if (!recordingShortcut) return;
+  recordingShortcut = false;
+  recorderActiveMods.clear();
+  recorderPeakMods.clear();
+  recorderCapturedKey = false;
+
+  const btn = document.getElementById("btn-stt-record-shortcut");
+  const box = document.getElementById("stt-shortcut-recorder");
+  if (btn) {
+    btn.textContent = "Gravar";
+    btn.classList.remove("stt-recording-shortcut");
+  }
+  if (box) box.classList.add("hidden");
+
+  if (restore && snapshot?.stt?.config) {
+    const cfg = snapshot.stt.config;
+    await invokeTauri("set_stt_shortcut", {
+      shortcut: cfg.shortcut || "Alt+Space",
+      enabled: Boolean(cfg.enabled),
+    });
+  }
+}
+
+function flashShortcutSaved() {
+  const chip = document.getElementById("stt-shortcut-chip");
+  if (!chip) return;
+  chip.classList.remove("is-saved");
+  void chip.offsetWidth;
+  chip.classList.add("is-saved");
+  setTimeout(() => chip.classList.remove("is-saved"), 750);
+}
+
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!recordingShortcut) return;
     e.preventDefault();
     e.stopPropagation();
-    const ignoreKeys = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
-    if (ignoreKeys.has(e.key)) return;
-    if (e.key === "Escape") {
-      recordingShortcut = false;
-      const btn = document.getElementById("btn-stt-record-shortcut");
-      if (btn) {
-        btn.textContent = "Gravar";
-        btn.classList.remove("stt-recording-shortcut");
+
+    if (e.key === "Escape" && recorderActiveMods.size === 0 && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      void stopShortcutRecording({ restore: true });
+      return;
+    }
+
+    const isModifier = MODIFIER_KEYS_SET.has(e.key) || e.code in MODIFIER_CODE_TO_SINGLE;
+    if (isModifier) {
+      const modCode = e.code in MODIFIER_CODE_TO_SINGLE
+        ? e.code
+        : e.key === "Control"
+          ? "ControlLeft"
+          : e.key === "Alt"
+            ? "AltLeft"
+            : e.key === "Meta"
+              ? "MetaLeft"
+              : e.key === "Shift"
+                ? "ShiftLeft"
+                : null;
+      if (modCode) {
+        recorderActiveMods.add(modCode);
+        recorderPeakMods.add(modCode);
+        const previewCombo = buildModifierOnlyCombo(recorderPeakMods);
+        if (previewCombo) {
+          renderRecorderKeys(
+            formatShortcutLabel(previewCombo).split(" + "),
+            "Solte agora para usar só modificador, ou aperte mais uma tecla...",
+          );
+        }
       }
       return;
     }
-    const parts = [];
-    if (e.metaKey) parts.push("Super");
-    if (e.ctrlKey) parts.push("Ctrl");
-    if (e.altKey) parts.push("Alt");
-    if (e.shiftKey) parts.push("Shift");
-    let keyName = e.code || e.key;
-    if (keyName === "Space" || e.key === " ") keyName = "Space";
-    else if (keyName.startsWith("Key")) keyName = keyName.slice(3);
-    else if (keyName.startsWith("Digit")) keyName = keyName.slice(5);
-    parts.push(keyName);
-    const combo = parts.join("+");
-    recordingShortcut = false;
-    const btn = document.getElementById("btn-stt-record-shortcut");
-    if (btn) {
-      btn.textContent = "Gravar";
-      btn.classList.remove("stt-recording-shortcut");
+
+    const regularKey = normalizeRegularKeyCode(e);
+    if (!regularKey) {
+      renderRecorderKeys([], "Tecla não suportada. Tente Control, Option, F5 ou uma combinação com Space/letra.", true);
+      return;
     }
-    void saveSttConfig({ shortcut: combo });
-    return;
+
+    const hasMod = e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || recorderActiveMods.size > 0;
+    if (!hasMod && !BARE_ALLOWED_CODES.has(regularKey)) {
+      renderRecorderKeys(
+        [regularKey],
+        "Para letras/Space, combine com ⌃, ⌥, ⌘ ou ⇧ — ou solte uma tecla modificadora pura.",
+        true,
+      );
+      return;
+    }
+
+    const parts = [];
+    if (e.metaKey || recorderActiveMods.has("MetaLeft") || recorderActiveMods.has("MetaRight")) parts.push("Super");
+    if (e.ctrlKey || recorderActiveMods.has("ControlLeft") || recorderActiveMods.has("ControlRight")) parts.push("Ctrl");
+    if (e.altKey || recorderActiveMods.has("AltLeft") || recorderActiveMods.has("AltRight")) parts.push("Alt");
+    if (e.shiftKey || recorderActiveMods.has("ShiftLeft") || recorderActiveMods.has("ShiftRight")) parts.push("Shift");
+    parts.push(regularKey);
+
+    const combo = parts.join("+");
+    recorderCapturedKey = true;
+    void stopShortcutRecording({ restore: false });
+    void saveSttConfig({ shortcut: combo }, { flash: true });
+  },
+  { capture: true },
+);
+
+window.addEventListener(
+  "keyup",
+  (e) => {
+    if (!recordingShortcut) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const modCode = e.code in MODIFIER_CODE_TO_SINGLE
+      ? e.code
+      : e.key === "Control"
+        ? "ControlLeft"
+        : e.key === "Alt"
+          ? "AltLeft"
+          : e.key === "Meta"
+            ? "MetaLeft"
+            : e.key === "Shift"
+              ? "ShiftLeft"
+              : null;
+    if (modCode) {
+      recorderActiveMods.delete(modCode);
+    }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      recorderActiveMods.clear();
+    }
+
+    // Quando todas as teclas modificadoras forem soltas sem nenhuma tecla comum -> salva o modificador puro / par!
+    if (!recorderCapturedKey && recorderActiveMods.size === 0 && recorderPeakMods.size > 0) {
+      const combo = buildModifierOnlyCombo(recorderPeakMods);
+      if (combo) {
+        void stopShortcutRecording({ restore: false });
+        void saveSttConfig({ shortcut: combo }, { flash: true });
+      }
+    }
+  },
+  { capture: true },
+);
+
+window.addEventListener("blur", () => {
+  if (recordingShortcut) {
+    void stopShortcutRecording({ restore: true });
   }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (recordingShortcut) return;
 
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;
@@ -1752,19 +2263,24 @@ document.body.addEventListener("click", async (e) => {
 });
 
 // Ditado por Voz Local — configurações e controles
-async function saveSttConfig(patch) {
+async function saveSttConfig(patch, { flash = false } = {}) {
   const res = await api("/api/stt/config", { method: "PUT", body: JSON.stringify(patch) });
   if (res?.stt) {
     snapshot.stt = res.stt;
-    renderTopStatus();
-    renderSttSection();
     if ("shortcut" in patch || "enabled" in patch) {
       const cfg = res.stt.config;
-      await invokeTauri("set_stt_shortcut", {
+      const reg = await invokeTauriStrict("set_stt_shortcut", {
         shortcut: cfg.shortcut,
         enabled: Boolean(cfg.enabled),
       });
+      if (!reg.ok) {
+        snapshot.stt.error = reg.error || "Não foi possível registrar esse atalho no sistema. Tente outra combinação.";
+      } else if (flash) {
+        flashShortcutSaved();
+      }
     }
+    renderTopStatus();
+    renderSttSection();
   }
 }
 
@@ -1818,7 +2334,7 @@ document.getElementById("toggle-stt-preserve-clip")?.addEventListener("change", 
   void saveSttConfig({ preserveClipboard: e.target.checked });
 });
 document.getElementById("select-stt-shortcut")?.addEventListener("change", (e) => {
-  void saveSttConfig({ shortcut: e.target.value });
+  void saveSttConfig({ shortcut: e.target.value }, { flash: true });
 });
 document.getElementById("select-stt-trigger")?.addEventListener("change", (e) => {
   void saveSttConfig({ triggerMode: e.target.value });
@@ -1854,11 +2370,15 @@ document.getElementById("btn-stt-save-vocab")?.addEventListener("click", async (
     }, 1800);
   }
 });
-document.getElementById("btn-stt-record-shortcut")?.addEventListener("click", (e) => {
-  recordingShortcut = !recordingShortcut;
-  const btn = e.currentTarget;
-  btn.textContent = recordingShortcut ? "Aperte teclas..." : "Gravar";
-  btn.classList.toggle("stt-recording-shortcut", recordingShortcut);
+document.getElementById("btn-stt-record-shortcut")?.addEventListener("click", () => {
+  if (recordingShortcut) {
+    void stopShortcutRecording({ restore: true });
+  } else {
+    void startShortcutRecording();
+  }
+});
+document.getElementById("btn-stt-cancel-record")?.addEventListener("click", () => {
+  void stopShortcutRecording({ restore: true });
 });
 document.getElementById("btn-stt-toggle-live")?.addEventListener("click", async () => {
   const st = snapshot?.stt?.state;
@@ -1895,7 +2415,7 @@ document.getElementById("btn-auto-install-chrome").addEventListener("click", asy
     });
     activeChromeInstallRunId = res.run?.runId || null;
     msgEl.style.color = "var(--emerald)";
-    msgEl.textContent = `${res.bridgeName} iniciado — acompanhe abaixo ou na Mini-TV.`;
+    msgEl.textContent = `${res.bridgeName} iniciado — acompanhe abaixo ou na Tela do Jarvis.`;
     await loadSnapshot();
   } catch (err) {
     msgEl.style.color = "var(--amber)";
@@ -2046,6 +2566,7 @@ document.getElementById("btn-rec-close-player").addEventListener("click", () => 
 // Boot
 // ---------------------------------------------------------------------------
 applyTheme(readThemePref());
+enhanceAllCustomSelects();
 void invokeTauri("set_window_theme", { theme: readThemePref() });
 void initPlatformChrome();
 

@@ -42,6 +42,7 @@
     "allow-window-toggle-maximize",
     "allow-window-close",
     "allow-set-notch-tray-height",
-    "allow-is-pip-open"
+    "allow-is-pip-open",
+    "allow-set-stt-shortcut"
   ]
 }

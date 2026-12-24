@@ -19,6 +19,7 @@ fn main() {
                 "window_close",
                 "set_notch_tray_height",
                 "is_pip_open",
+                "set_stt_shortcut",
             ]),
         ),
     )

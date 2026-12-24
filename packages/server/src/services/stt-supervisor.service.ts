@@ -1410,26 +1410,34 @@ export class SttSupervisorService {
 
     const mode = this.config.triggerMode;
     if (phase === "pressed") {
-      if (this.shortcutActivePress) return this.getSnapshot();
+      // Guard against stuck shortcutActivePress if a previous OS release event was dropped
+      if (this.shortcutActivePress && Date.now() - this.shortcutPressStartedAt < 4000) {
+        return this.getSnapshot();
+      }
       this.shortcutActivePress = true;
       this.shortcutPressStartedAt = Date.now();
 
-      if (mode === "toggle") {
-        if (this.state === "listening") return this.stopDictation();
-        if (this.state === "idle" || this.state === "error") return this.startDictation();
+      try {
+        if (mode === "toggle") {
+          if (this.state === "listening") return await this.stopDictation();
+          if (this.state === "idle" || this.state === "error") return await this.startDictation();
+          return this.getSnapshot();
+        }
+        if (mode === "hold") {
+          if (this.state === "idle" || this.state === "error") return await this.startDictation();
+          return this.getSnapshot();
+        }
+        if (this.state === "listening") {
+          return await this.stopDictation();
+        }
+        if (this.state === "idle" || this.state === "error") {
+          return await this.startDictation();
+        }
         return this.getSnapshot();
+      } catch (err) {
+        this.shortcutActivePress = false;
+        throw err;
       }
-      if (mode === "hold") {
-        if (this.state === "idle" || this.state === "error") return this.startDictation();
-        return this.getSnapshot();
-      }
-      if (this.state === "listening") {
-        return this.stopDictation();
-      }
-      if (this.state === "idle" || this.state === "error") {
-        return this.startDictation();
-      }
-      return this.getSnapshot();
     }
 
     const heldMs = Date.now() - this.shortcutPressStartedAt;
