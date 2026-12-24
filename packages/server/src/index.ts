@@ -144,7 +144,14 @@ async function main() {
       hub.broadcastPanelEvent({ type: "stt_updated", stt: snap });
     },
     onLive: (live, state) => {
-      hub.broadcastPanelEvent({ type: "stt_live", live, state });
+      const cfg = stt.getSnapshot().config;
+      hub.broadcastPanelEvent({
+        type: "stt_live",
+        live,
+        state,
+        provider: cfg.provider,
+        cloudModel: cfg.cloudModel,
+      });
     },
   });
 

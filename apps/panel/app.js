@@ -1394,7 +1394,10 @@ function renderSttLiveOnly() {
       if (c || l) {
         preview.innerHTML = `${c ? `<span class="stt-committed">${esc(c)}</span>` : ""}${l ? `${c ? " " : ""}<span class="stt-interim">${esc(l)}</span>` : ""}`;
       } else {
-        preview.textContent = "Fale agora — as palavras aparecem aqui e no Notch em tempo real...";
+        const isCloud = stt.config?.provider === "cloud_deepgram";
+        preview.textContent = isCloud
+          ? `Fale agora — streaming ao vivo via Deepgram ${stt.config?.cloudModel || "nova-3"}...`
+          : "Fale agora — transcrevendo localmente em tempo real...";
       }
       preview.scrollTop = preview.scrollHeight;
     } else if (stt.history?.length) {
@@ -2262,25 +2265,36 @@ document.body.addEventListener("click", async (e) => {
   }
 });
 
-// Ditado por Voz Local — configurações e controles
+// Ditado por Voz — configurações e controles
 async function saveSttConfig(patch, { flash = false } = {}) {
-  const res = await api("/api/stt/config", { method: "PUT", body: JSON.stringify(patch) });
-  if (res?.stt) {
-    snapshot.stt = res.stt;
-    if ("shortcut" in patch || "enabled" in patch) {
-      const cfg = res.stt.config;
-      const reg = await invokeTauriStrict("set_stt_shortcut", {
-        shortcut: cfg.shortcut,
-        enabled: Boolean(cfg.enabled),
-      });
-      if (!reg.ok) {
-        snapshot.stt.error = reg.error || "Não foi possível registrar esse atalho no sistema. Tente outra combinação.";
-      } else if (flash) {
-        flashShortcutSaved();
-      }
+  try {
+    if (snapshot?.stt?.config && patch.provider) {
+      snapshot.stt.config.provider = patch.provider;
+      renderSttSection();
     }
-    renderTopStatus();
-    renderSttSection();
+    const res = await api("/api/stt/config", { method: "PUT", body: JSON.stringify(patch) });
+    if (res?.stt) {
+      snapshot.stt = res.stt;
+      if ("shortcut" in patch || "enabled" in patch) {
+        const cfg = res.stt.config;
+        const reg = await invokeTauriStrict("set_stt_shortcut", {
+          shortcut: cfg.shortcut,
+          enabled: Boolean(cfg.enabled),
+        });
+        if (!reg.ok) {
+          snapshot.stt.error = reg.error || "Não foi possível registrar esse atalho no sistema. Tente outra combinação.";
+        } else if (flash) {
+          flashShortcutSaved();
+        }
+      }
+      renderTopStatus();
+      renderSttSection();
+    }
+  } catch (err) {
+    if (snapshot?.stt) {
+      snapshot.stt.error = err instanceof Error ? err.message : String(err);
+      renderSttSection();
+    }
   }
 }
 

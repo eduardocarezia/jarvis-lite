@@ -958,6 +958,12 @@ export class SttSupervisorService {
     }
 
     await this.ensureWorkerRunning();
+    if (this.loadedModelId && this.child && this.workerReady) {
+      try {
+        this.sendCommand({ cmd: "unload_model" });
+      } catch {}
+      this.loadedModelId = null;
+    }
     const sessionId = crypto.randomUUID();
     const model = this.config.cloudModel || "nova-3";
     const language = mapDeepgramLanguage(this.config.language);
@@ -997,12 +1003,41 @@ export class SttSupervisorService {
     };
     this.cloudSession = cs;
 
+    const failCloudSession = (message: string) => {
+      if (this.cloudSession !== cs) return;
+      this.lastError = message;
+      if (this.child && this.workerReady) {
+        try {
+          this.sendCommand({ cmd: "finish_stream", clipboardOnlyText: null });
+        } catch {}
+      }
+      this.cleanupCloudSession();
+      this.live = null;
+      this.state = "error";
+      this.shortcutActivePress = false;
+      this.emitLive();
+      this.emitUpdate();
+    };
+
     ws.on("open", () => {
       if (this.cloudSession !== cs) return;
       cs.wsOpen = true;
       for (const chunk of cs.pendingChunks.splice(0)) {
         if (ws.readyState === WebSocket.OPEN) ws.send(chunk);
       }
+    });
+
+    ws.on("unexpected-response", (_req, res) => {
+      let body = "";
+      res.on("data", (d) => {
+        body += String(d);
+      });
+      res.on("end", () => {
+        const detail = body.trim().slice(0, 180);
+        failCloudSession(
+          `Deepgram recusou a conexão (HTTP ${res.statusCode || "?"})${detail ? `: ${detail}` : " — verifique sua DEEPGRAM_API_KEY."}`,
+        );
+      });
     });
 
     ws.on("message", (data) => {
@@ -1046,25 +1081,18 @@ export class SttSupervisorService {
     });
 
     ws.on("error", (err) => {
-      if (this.cloudSession !== cs) return;
-      this.lastError = `Erro na conexão Deepgram (${model}): ${err.message || String(err)}`;
-      if (this.child && this.workerReady) {
-        try {
-          this.sendCommand({ cmd: "finish_stream", clipboardOnlyText: null });
-        } catch {}
-      }
-      this.cleanupCloudSession();
-      this.live = null;
-      this.state = "error";
-      this.shortcutActivePress = false;
-      this.emitLive();
-      this.emitUpdate();
+      failCloudSession(`Erro na conexão Deepgram (${model}): ${err.message || String(err)}`);
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code) => {
       if (this.cloudSession !== cs) return;
       if (cs.stopping || cs.cancelled) {
         this.finalizeCloudSession(cs.cancelled);
+      } else if (!cs.wsOpen) {
+        failCloudSession(`Conexão Deepgram encerrada antes de abrir (código ${code}). Verifique sua internet ou chave da API.`);
+      } else {
+        // Unexpected close mid-session: finalize gracefully so audio capture & Notch never stay stuck
+        this.finalizeCloudSession(false);
       }
     });
 

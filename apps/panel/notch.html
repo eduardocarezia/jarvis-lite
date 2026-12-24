@@ -673,6 +673,8 @@
     let sessionActive = false;
     let sttLive = null; // { sessionId, state, committedText, liveText, fullText, level, durationMs }
     let sttState = "idle";
+    let sttProvider = "cloud_deepgram";
+    let sttCloudModel = "nova-3";
     let pipOpen = false;
     let trayOpen = false;
     let trayBusy = Promise.resolve();
@@ -763,19 +765,28 @@
         const committed = String(sttLive.committedText || "").trim();
         const interim = String(sttLive.liveText || "").trim();
         let bodyHtml = "";
+        const isCloud = sttProvider === "cloud_deepgram";
+        const providerTitle = isCloud
+          ? `Deepgram ${sttCloudModel === "nova-2" ? "Nova-2" : "Nova-3"}`
+          : "Ditado Local";
+        const placeholderText = sttState === "transcribing"
+          ? "Finalizando transcrição..."
+          : isCloud
+            ? "Fale agora — transcrevendo via Deepgram..."
+            : "Fale agora — transcrevendo localmente...";
         if (committed || interim) {
           const cHtml = committed ? `<span class="stt-committed">${escapeHtml(committed)}</span>` : "";
           const lHtml = interim ? `${committed ? " " : ""}<span class="stt-interim">${escapeHtml(interim)}</span>` : "";
           bodyHtml = `${cHtml}${lHtml}`;
         } else {
-          bodyHtml = `<span class="stt-placeholder">${sttState === "transcribing" ? "Finalizando transcrição..." : "Fale agora — transcrevendo localmente..."}</span>`;
+          bodyHtml = `<span class="stt-placeholder">${placeholderText}</span>`;
         }
         trayList.innerHTML = `
           <li class="stt-hud">
             <div class="stt-hud-head">
               <div class="stt-hud-left">
                 <span class="stt-wave" aria-hidden="true">${bars}</span>
-                <span class="stt-title">${sttState === "transcribing" ? "Transcrevendo..." : "Ditado ao vivo"}</span>
+                <span class="stt-title">${sttState === "transcribing" ? "Transcrevendo..." : providerTitle}</span>
                 <span class="stt-timer">${formatSttSec(sttLive.durationMs)}</span>
               </div>
               <button type="button" class="stt-stop-btn" id="notch-stt-stop">Parar</button>
@@ -1019,11 +1030,15 @@
       } else if (msg.type === "stt_live") {
         sttState = msg.state || "idle";
         sttLive = msg.live || null;
+        if (msg.provider) sttProvider = msg.provider;
+        if (msg.cloudModel) sttCloudModel = msg.cloudModel;
         setNotchState();
         void syncTray();
       } else if (msg.type === "stt_updated" && msg.stt) {
         sttState = msg.stt.state || "idle";
         sttLive = msg.stt.live || null;
+        if (msg.stt.config?.provider) sttProvider = msg.stt.config.provider;
+        if (msg.stt.config?.cloudModel) sttCloudModel = msg.stt.config.cloudModel;
         setNotchState();
         void syncTray();
       } else if (msg.type === "permissions_updated" && msg.config?.paused === true && sessionActive) {
@@ -1043,6 +1058,15 @@
       };
       ws.onclose = () => setTimeout(() => connectWs(path, handler), 2500);
     }
+
+    fetch("/api/stt/status", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((stt) => {
+        if (!stt) return;
+        if (stt.config?.provider) sttProvider = stt.config.provider;
+        if (stt.config?.cloudModel) sttCloudModel = stt.config.cloudModel;
+      })
+      .catch(() => {});
 
     setNotchState();
     connectWs("/ws/pip", onPipMessage);

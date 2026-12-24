@@ -763,7 +763,13 @@ export type PanelStreamEvent =
   | { type: "harness_failover"; fromRunId: string; toRunId: string; fromName: string; toName: string; reason: string }
   | { type: "recordings_updated"; recordings: RecordingsSnapshot }
   | { type: "stt_updated"; stt: SttStatusSnapshot }
-  | { type: "stt_live"; live: SttLiveSession | null; state: SttLifecycleState }
+  | {
+      type: "stt_live";
+      live: SttLiveSession | null;
+      state: SttLifecycleState;
+      provider?: SttProviderMode;
+      cloudModel?: SttCloudModelId;
+    }
   | { type: "mcp_client_connected"; clients: ConnectedMcpClientInfo[] }
   | { type: "chrome_pip_frame"; frame: ChromePipFramePayload };
 
