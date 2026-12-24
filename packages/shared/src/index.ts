@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Carezia / Automatiza AI
 // SPDX-License-Identifier: MIT
 
-export const JARVIS_VERSION = "1.3.0";
+export const JARVIS_VERSION = "1.3.1";
 export const JARVIS_LITE_VERSION = JARVIS_VERSION;
 export const JARVIS_PRODUCT_NAME = "Jarvis";
 export const DEFAULT_BRIDGE_HOST = "127.0.0.1";

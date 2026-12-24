@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Jarvis in Chrome",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Conecta seu Google Chrome real (logins, abas e Sidebar de demandas) à sua IA local via MCP no Jarvis.",
   "permissions": [
     "sidePanel",
